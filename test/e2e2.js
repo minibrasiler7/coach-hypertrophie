@@ -100,6 +100,9 @@ const KEY = 'coach-hypertrophie-v1';
   await page.click('[data-act="setvox"][data-v="m"]'); await page.waitForTimeout(1200);
   const vm = await page.evaluate(() => [S.settings.vox, Snd.log[Snd.log.length - 1], Object.keys(Snd.bufs).filter(k => k.startsWith('snd/v3/m/')).length]);
   assert.deepStrictEqual(vm, ['m', 'coach:test0', 1]);
+  await page.click('[data-act="setvox"][data-v="g"]'); await page.waitForTimeout(1200);                       // troisième timbre
+  const vg = await page.evaluate(() => [S.settings.vox, Object.keys(Snd.bufs).filter(k => k.startsWith('snd/v3/g/')).length]);
+  assert.deepStrictEqual(vg, ['g', 1]);
   await browser.close();
   if (errors.length) { console.log('ERREURS\n' + errors.join('\n')); process.exit(1); }
   console.log('chemins secondaires OK, aucune erreur de page');

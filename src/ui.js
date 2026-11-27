@@ -108,7 +108,7 @@ var CACHE='coach-v3', VOX='snd/v3/';   // un nouveau dossier par version de la v
 function applyAudio(){ try{ if(navigator.audioSession && navigator.audioSession.type!=='ambient') navigator.audioSession.type='ambient'; }catch(e){} }
 function isIOS(){ try{ return /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform==='MacIntel' && navigator.maxTouchPoints>1); }catch(e){ return false; } }
 function isInstalled(){ try{ return !!(navigator.standalone || (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches)); }catch(e){ return false; } }
-var VOXES=[['f','Féminine'],['m','Masculine']];
+var VOXES=[['f','Féminine'],['m','Masculine'],['g','Grave']];
 function voxOf(){ var v=S.settings.vox; return VOXES.some(function(x){ return x[0]===v; }) ? v : 'f'; }
 function voiceOn(){ return !!S.settings.voice && (!!S.settings.force || !(isIOS() && !isInstalled())); }
 var Snd={ctx:null, out:null, index:null, indexDir:null, indexP:null, packs:{}, bufs:{}, queue:[], src:null, gen:0, tail:null, log:[],
