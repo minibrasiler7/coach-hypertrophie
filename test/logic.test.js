@@ -44,24 +44,61 @@ ok('charge : première fois', () => {
   const S = A.defaultState(), r = A.recommend(S, A.EXI.dc_halt, tg, false, T0);
   assert.strictEqual(r.kind, 'first'); assert.strictEqual(r.w, 14);
 });
-ok('charge : même charge, +1 rép', () => {
+ok('charge : même charge, +1 rép sur chaque série', () => {
   const S = A.defaultState(); mk(S, T0, 'dc_halt', [{ w: 30, r: 9 }, { w: 30, r: 8 }, { w: 30, r: 7 }]);
   const r = A.recommend(S, A.EXI.dc_halt, tg, false, T0 + 3 * DAY);
-  assert.strictEqual(r.kind, 'hold'); assert.strictEqual(r.w, 30); assert.deepStrictEqual(Array.from(r.per), [10, 9, 8]);
-  assert.strictEqual(A.setAdvice(S, A.EXI.dc_halt, r, []).r, 10);
+  assert.strictEqual(r.kind, 'plan'); assert.strictEqual(r.w, 30);
+  assert.deepStrictEqual(Array.from(r.sets, x => x.goal), [10, 9, 8]); assert.deepStrictEqual(Array.from(r.sets, x => x.kind), ['rep', 'rep', 'rep']);
+  const a = A.setAdvice(S, A.EXI.dc_halt, r, []);
+  assert.strictEqual(a.r, 10); assert(a.p > 0.5 && a.p < 0.95, 'chance ' + a.p); assert(/Vise 10, une de plus/.test(a.msg), a.msg);
 });
-ok('charge : on monte quand le haut de fourchette est atteint', () => {
-  const S = A.defaultState(); mk(S, T0, 'dc_halt', [{ w: 30, r: 10, rir: 1 }, { w: 30, r: 10, rir: 1 }, { w: 30, r: 10, rir: 0 }]);
+ok('charge : chaque série suit la même série de la dernière séance (première série plus légère)', () => {
+  const S = A.defaultState(), ex = A.EXI.chest_press, t8 = { sets: 3, lo: 8, hi: 12 };
+  mk(S, T0, 'chest_press', [{ w: 40, r: 10, rir: 2 }, { w: 45, r: 9, rir: 1 }, { w: 45, r: 8, rir: 0 }]);
+  const r = A.recommend(S, ex, t8, false, T0 + 3 * DAY);
+  assert.deepStrictEqual(Array.from(r.sets, x => x.w), [40, 45, 45]); assert.deepStrictEqual(Array.from(r.sets, x => x.goal), [11, 10, 9]);
+  const p = Array.from(r.sets, x => x.p); console.log('    chances : ' + p.map(x => Math.round(x * 100) + ' %').join(', '));
+  assert(p[0] > p[1] && p[1] > p[2], 'plus de réserve = plus de chance'); assert(p[2] > 0.3 && p[2] < 0.55, 'à l\'échec : ' + p[2]);
+  const a1 = A.setAdvice(S, ex, r, []); assert.strictEqual(a1.w, 40);
+  const a2 = A.setAdvice(S, ex, r, [{ w: 40, r: 11, rir: 1 }]); assert.strictEqual(a2.w, 45); assert.strictEqual(a2.goal, 10);
+  assert(/45 kg × 9/.test(a2.msg), a2.msg);
+  assert.strictEqual(A.setAdvice(S, ex, r, [{ w: 45, r: 9, rir: 1 }]).w, 45);                  // première série faite plus lourde que prévu : la suite ne change pas
+  const S2 = A.defaultState(); mk(S2, T0, 'chest_press', [{ w: 45, r: 10, rir: 1 }, { w: 45, r: 9, rir: 1 }, { w: 45, r: 8, rir: 0 }]);
+  const r2 = A.recommend(S2, ex, t8, false, T0 + 3 * DAY), b = A.setAdvice(S2, ex, r2, [{ w: 47.5, r: 10, rir: 1 }]);
+  assert.strictEqual(b.w, 47.5); assert.strictEqual(b.kind, 'custom');                             // charge changée sur un plan plat : on suit
+});
+ok('charge : haut de fourchette sur une série = plus lourd et moins de répétitions, sur cette série seulement', () => {
+  const S = A.defaultState(); mk(S, T0, 'dc_halt', [{ w: 30, r: 10, rir: 1 }, { w: 30, r: 9, rir: 1 }, { w: 30, r: 8, rir: 0 }]);
   const r = A.recommend(S, A.EXI.dc_halt, tg, false, T0 + 3 * DAY);
-  assert.strictEqual(r.kind, 'up'); assert.strictEqual(r.w, 32);
-  const a = A.setAdvice(S, A.EXI.dc_halt, r, []); assert(a.r >= 6 && a.r <= 10, 'reps ' + a.r);
+  assert.deepStrictEqual(Array.from(r.sets, x => x.kind), ['up', 'rep', 'rep']); assert.deepStrictEqual(Array.from(r.sets, x => x.w), [32, 30, 30]);
+  const a = A.setAdvice(S, A.EXI.dc_halt, r, []); assert(a.goal >= 6 && a.goal < 10, 'reps ' + a.goal); assert(/On monte à 32 kg et on repart à/.test(a.msg), a.msg);
   const S2 = A.defaultState(); mk(S2, T0, 'dc_halt', [{ w: 30, r: 10, rir: 3 }, { w: 30, r: 10, rir: 3 }, { w: 30, r: 10, rir: 3 }]);
   assert.strictEqual(A.recommend(S2, A.EXI.dc_halt, tg, false, T0 + 3 * DAY).w, 34); // beaucoup de marge : deux crans
+  const S3 = A.defaultState(), t8 = { sets: 3, lo: 8, hi: 12 }; mk(S3, T0, 'lat_halt', [{ w: 8, r: 12, rir: 0 }, { w: 8, r: 11, rir: 0 }]);
+  const r3 = A.recommend(S3, A.EXI.lat_halt, t8, false, T0 + 3 * DAY);
+  assert.strictEqual(r3.sets[0].kind, 'wait'); assert.strictEqual(r3.sets[0].w, 8); assert.strictEqual(r3.sets[0].goal, 13); // cran trop haut : on ajoute des répétitions
+  const S4 = A.defaultState(); mk(S4, T0, 'pompes', [{ w: 0, r: 10, rir: 1 }, { w: 0, r: 8, rir: 0 }]);
+  const r4 = A.recommend(S4, A.EXI.pompes, tg, false, T0 + 3 * DAY); assert.strictEqual(r4.sets[0].kind, 'rep'); assert.strictEqual(r4.sets[0].goal, 11);
 });
 ok('charge : on descend si trop lourd', () => {
   const S = A.defaultState(); mk(S, T0, 'dc_barre', [{ w: 80, r: 4 }, { w: 80, r: 3 }]);
   const r = A.recommend(S, A.EXI.dc_barre, tg, false, T0 + 3 * DAY);
-  assert.strictEqual(r.kind, 'down'); assert(r.w < 80 && r.w >= 70, 'w ' + r.w);
+  assert.strictEqual(r.sets[0].kind, 'down'); assert(r.w < 80 && r.w >= 70, 'w ' + r.w); assert(r.sets[0].goal >= 6, 'objectif ' + r.sets[0].goal);
+  const S2 = A.defaultState(); mk(S2, T0, 'dc_barre', [{ w: 80, r: 5 }, { w: 80, r: 5 }]);          // une répétition sous la fourchette : même charge, +1
+  const r2 = A.recommend(S2, A.EXI.dc_barre, tg, false, T0 + 3 * DAY); assert.strictEqual(r2.w, 80); assert.strictEqual(r2.sets[0].goal, 6);
+});
+ok('charge : la chance suit la réserve, la tendance et les séries du jour', () => {
+  const ex = A.EXI.dc_halt, ch = (sets, done) => { const S = A.defaultState(); sets.forEach((x, i) => mk(S, T0 + i * 4 * DAY, 'dc_halt', x)); return A.setAdvice(S, ex, A.recommend(S, ex, tg, false, T0 + sets.length * 4 * DAY), done || []); };
+  const p0 = ch([[{ w: 30, r: 8, rir: 0 }]]).p, p1 = ch([[{ w: 30, r: 8, rir: 1 }]]).p, p2 = ch([[{ w: 30, r: 8, rir: 2 }]]).p;
+  assert(p0 < p1 && p1 < p2, [p0, p1, p2].join()); assert(p0 > 0.3 && p0 < 0.5, 'échec ' + p0); assert(p2 > 0.9, 'réserve ' + p2);
+  assert.strictEqual(ch([[{ w: 30, r: 7, rir: 3 }]]).goal, 9);                                   // beaucoup de réserve : deux de plus
+  const flat = [{ w: 30, r: 8, rir: 0 }, { w: 30, r: 7, rir: 0 }];
+  assert(ch([flat, flat, flat, flat]).p < p0, 'stagnation : chance plus basse');
+  const bad = ch([[{ w: 30, r: 9, rir: 1 }, { w: 30, r: 8, rir: 1 }]], [{ w: 30, r: 6, rir: 0 }]);  // première série ratée : objectif revu à la baisse
+  assert(bad.goal <= 8, 'objectif ' + bad.goal); assert(/en dessous de ta dernière séance/.test(bad.msg), bad.msg);
+  const good = ch([[{ w: 30, r: 8, rir: 0 }, { w: 30, r: 7, rir: 0 }]], [{ w: 30, r: 10, rir: 1 }]);
+  assert(good.p > 0.8 && good.goal >= 8, 'bonne forme ' + good.p + ' ' + good.goal);
+  const extra = ch([[{ w: 30, r: 9, rir: 1 }]], [{ w: 30, r: 10, rir: 1 }]); assert.strictEqual(extra.kind, 'extra'); assert(extra.goal >= 7 && extra.goal <= 10, 'série en plus ' + extra.goal);
 });
 ok('charge : reprise après une longue pause', () => {
   const S = A.defaultState(); mk(S, T0, 'presse', [{ w: 200, r: 8 }, { w: 200, r: 8 }]);
@@ -81,7 +118,7 @@ ok('charge : version douce = -30 % et 15-20 reps, sans polluer la suite', () => 
   assert.strictEqual(r.kind, 'light'); assert.strictEqual(r.w, 20); assert.strictEqual(r.lo, 15); assert.strictEqual(r.hi, 20);
   mk(S, T0 + 3 * DAY, 'dc_halt', [{ w: 20, r: 20 }, { w: 20, r: 20 }], true);
   const back = A.recommend(S, A.EXI.dc_halt, tg, false, T0 + 6 * DAY);
-  assert.strictEqual(back.w, 30); assert.strictEqual(back.kind, 'hold');
+  assert.strictEqual(back.w, 30); assert.strictEqual(back.kind, 'plan');
 });
 ok('série suivante : baisse si sous la fourchette, monte si trop facile', () => {
   const S = A.defaultState(), ex = A.EXI.chest_press, rec = A.recommend(S, ex, tg, false, T0);
@@ -169,6 +206,8 @@ ok('séance complète, rotation et rapport', () => {
       console.log('    ' + rep.name + ' : ' + rep.verdict + ', ' + rep.nSets + ' séries, ' + rep.ton + ' kg, ' + rep.up + ' en hausse / ' + rep.cmp + ', records ' + rep.prs);
       assert(rep.cmp === 7, 'comparaisons ' + rep.cmp); assert(rep.up >= 4, 'hausse ' + rep.up);
       const txt = A.reportText(rep, 'Bas du corps A'); assert(txt.includes('Prochaine séance : Bas du corps A')); assert(txt.includes('Protéines : vise environ 128 g'));
+      assert(txt.includes('Série par série : '), 'comparaison série par série'); assert(rep.sv[0] + rep.sv[1] + rep.sv[2] === rep.nSets, 'séries comparées ' + rep.sv.join());
+      assert(rep.rows[0].vs.length === rep.rows[0].sets.length);
     }
     now += 2 * DAY;
   }

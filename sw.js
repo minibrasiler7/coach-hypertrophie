@@ -1,14 +1,14 @@
 /* Hors connexion : la page, les photos et la voix du coach sont gardées sur le téléphone.
    La page vient du réseau quand il répond vite, sinon de la copie locale.
    Photos et sons viennent d'abord de la copie locale. */
-const CACHE = 'coach-v2';
+const CACHE = 'coach-v3';
 const CORE = ['./', 'index.html', 'manifest.webmanifest', 'icons/icon-180.png', 'icons/icon-192.png'];
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(CORE)).then(() => self.skipWaiting()));
 });
 self.addEventListener('activate', e => {
   e.waitUntil(caches.keys()
-    .then(ks => Promise.all(ks.filter(k => k !== CACHE).map(k => caches.delete(k))))
+    .then(ks => Promise.all(ks.filter(k => k !== CACHE && k.indexOf('coach-') === 0).map(k => caches.delete(k))))   // seulement les anciennes copies de cette application
     .then(() => self.clients.claim()));
 });
 function keep(req, res) {

@@ -8,8 +8,8 @@ const [url] = process.argv.slice(2);
   const page = await ctx.newPage(); const errors = [];
   page.on('pageerror', e => errors.push('pageerror: ' + e.message));
   await page.goto(url); await page.waitForSelector('.title');
-  await page.waitForFunction(() => (localStorage.getItem('coach-cache') || '').startsWith('coach-v2:f:'), null, { timeout: 60000 });   // photos et voix gardées
-  const n = await page.evaluate(async () => { const k = await (await caches.open('coach-v2')).keys(); return [k.filter(r => r.url.includes('/img/')).length, k.filter(r => r.url.includes('/snd/f/')).length]; });
+  await page.waitForFunction(() => (localStorage.getItem('coach-cache') || '').startsWith('coach-v3:f:'), null, { timeout: 60000 });   // photos et voix gardées
+  const n = await page.evaluate(async () => { const k = await (await caches.open('coach-v3')).keys(); return [k.filter(r => r.url.includes('/img/')).length, k.filter(r => r.url.includes('/snd/v3/f/')).length]; });
   assert.deepStrictEqual(n, [88, 90], 'en cache : ' + n);
   await page.waitForFunction(() => navigator.serviceWorker.controller !== null, null, { timeout: 10000 });
   await ctx.setOffline(true);

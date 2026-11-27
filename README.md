@@ -18,14 +18,17 @@ Le mode silencieux de l'iPhone coupe la voix du coach.
 ## Ce qu'elle fait
 
 - **Séance du jour.** Rotation de séances selon le nombre d'entraînements par semaine (2 à 6).
-- **Charge conseillée.** Calculée à partir des séances précédentes : on ajoute des répétitions, puis de la charge.
+- **Charge conseillée, série par série.** Chaque série est comparée à la même série de la dernière séance.
+  L'objectif est une répétition de plus, avec la chance estimée d'y arriver. En haut de la fourchette, la charge de
+  cette série monte d'un cran et les répétitions repartent plus bas.
 - **Machine absente.** L'exercice est remplacé et n'est plus proposé.
 - **Machine occupée.** L'exercice suivant passe devant, puis l'application revient sur le premier.
 - **Douleur.** Les exercices qui chargent l'articulation sont remplacés, allégés ou écartés.
-- **Modèle.** Deux photos (départ, arrivée) et trois consignes par exercice. 88 exercices.
-- **Coach vocal.** Voix enregistrée, féminine ou masculine. Signal de reprise, un conseil sur l'exercice en cours,
-  un encouragement pendant l'effort. Il ne lit pas les chiffres : ils sont à l'écran.
-- **Rapport.** Durée, séries, kilos soulevés, progrès par exercice, records, volume de la semaine.
+- **Modèle.** Deux photos (départ, arrivée), trois consignes et deux conseils par exercice. 88 exercices.
+- **Coach vocal.** Voix de synthèse enregistrée, trois timbres au choix, ton de sergent instructeur. Signal de reprise,
+  un conseil sur l'exercice à chaque série, un encouragement pendant l'effort, un mot sur l'objectif.
+  Il ne lit pas les chiffres : ils sont à l'écran.
+- **Rapport.** Durée, séries, kilos soulevés, progrès par exercice et série par série, records, volume de la semaine.
 
 L'onglet « Science » de l'application liste les études qui fondent chaque règle.
 
@@ -44,7 +47,7 @@ src/style.css      mise en forme
 src/index.tpl.html gabarit de la page
 sw.js              fonctionnement hors connexion
 img/               une image par exercice (deux photos côte à côte)
-snd/f/, snd/m/     voix du coach : un fichier MP3 par exercice, plus coach.mp3 et index.json
+snd/v3/f, m, g     voix du coach, un dossier par timbre : un fichier MP3 par exercice, plus coach.mp3 et index.json
 tools/             fabrication de la voix
 ```
 
@@ -55,7 +58,8 @@ node build.js
 ```
 
 Après un changement de `src/`, relance cette commande, puis pousse `index.html` avec le reste.
-Sur le téléphone, une nouvelle version apparaît au deuxième lancement de l'application.
+Sur le téléphone, la nouvelle version se charge à l'ouverture, avec du réseau. Si l'ancienne s'affiche encore, ferme
+l'application et rouvre-la. La date de la version est écrite en bas de Réglages.
 
 ### Tests
 
@@ -65,6 +69,7 @@ python3 -m http.server 8766             # dans un autre terminal
 node test/e2e.js http://localhost:8766/index.html shots     # séance complète (Playwright)
 node test/e2e2.js http://localhost:8766/index.html          # minuteur, réglages, export
 node test/offline.js http://localhost:8766/                 # hors connexion : page, photos, voix
+node test/voice.js http://localhost:8766/index.html         # chaque phrase de chaque voix se décode
 ```
 
 ### Refaire les images
@@ -74,20 +79,26 @@ Les photos viennent de [Free Exercise DB](https://github.com/yuhonas/free-exerci
 
 ### Refaire la voix du coach
 
-Les phrases sont dans `src/data.js` : `COACH` pour les phrases communes, le nom et les consignes de chaque exercice.
-Elles sont enregistrées avec [Piper](https://github.com/OHF-Voice/piper1-gpl), une synthèse vocale neurale libre.
-Chaque phrase est générée jusqu'à six fois ; la reconnaissance vocale Whisper choisit la version la mieux comprise.
+Les phrases sont dans `src/data.js` : `COACH` pour les phrases communes, puis le nom, deux consignes et deux conseils
+(`TIPS`) pour chaque exercice. Elles sont enregistrées avec [Supertonic 3](https://github.com/supertone-inc/supertonic),
+une synthèse vocale qui tourne sur l'ordinateur. Chaque phrase est générée jusqu'à trois fois ; la reconnaissance
+vocale Whisper choisit la version la mieux comprise.
 
 ```
 node tools/voice-texts.js > textes.json
-python3 tools/make-voice.py textes.json f snd --models <dossier des modèles>
-python3 tools/make-voice.py textes.json m snd --models <dossier des modèles>
+python3 tools/make-voice.py textes.json f snd/v3 --asr <dossier sherpa-onnx-whisper-small>
+python3 tools/make-voice.py textes.json m snd/v3 --asr <dossier sherpa-onnx-whisper-small>
+python3 tools/make-voice.py textes.json g snd/v3 --asr <dossier sherpa-onnx-whisper-small>
 ```
 
-Lance les deux voix l'une après l'autre, pas en même temps. L'en-tête de `tools/make-voice.py` liste les modèles à télécharger.
+Lance les voix l'une après l'autre, pas en même temps. Compte environ 30 minutes par voix sur 2 processeurs.
+L'en-tête de `tools/make-voice.py` liste les dépendances.
 
-Voix féminine : modèle `fr_FR-siwis-medium`, entraîné sur le corpus SIWIS (CC BY 4.0).
-Voix masculine : modèle `fr_FR-upmc-medium`, locuteur « pierre », entraîné sur le corpus UPMC (CC BY-SA 4.0).
+Si les phrases changent, change aussi le dossier (`snd/v4`, variable `VOX` dans `src/ui.js`) et le nom de la copie
+locale (`CACHE` dans `src/ui.js` et dans `sw.js`). Sinon le téléphone garde l'ancienne voix.
+
+Timbres : `f` = style F4, `m` = style M1, `g` = style M2. Les poids du modèle sont sous licence OpenRAIL-M.
+Elle demande de signaler que la voix est produite par une machine : c'est écrit dans Réglages.
 
 ## Avertissement
 

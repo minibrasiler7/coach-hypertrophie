@@ -89,8 +89,18 @@ const assert = require('assert');
   await act('start'); await page.waitForSelector('.exname');
   assert.strictEqual(await exName(), 'Développé couché haltères');
   assert.strictEqual(await page.inputValue('#in-w'), '30'); assert.strictEqual(await page.inputValue('#in-r'), '10');
-  assert((await page.textContent('.why')).includes('Vise une de plus'));
+  let why = await page.textContent('.why');                       // objectif série par série : une de plus que la même série de la dernière séance
+  assert(why.includes('Même série la dernière fois : 30 kg × 9. Vise 10, une de plus.') && /Chance estimée : \d+ %/.test(why), why);
+  assert(/chance \d+ %/.test(await page.textContent('.plate .side')), 'chance sur la plaque');
+  assert((await page.textContent('#app')).includes('Dernière séance, série par série : 30 kg × 9 · 30 kg × 8 · 30 kg × 7'));
   await page.waitForTimeout(300); await shot('10-seance-2', false);
+  await act('logset'); await act('restskip');                     // 2e série : comparée à la 2e série de la dernière séance
+  why = await page.textContent('.why'); assert(why.includes('Même série la dernière fois : 30 kg × 8. Vise 9, une de plus.'), why);
+  assert.strictEqual(await page.inputValue('#in-r'), '9');
+  await page.fill('#in-r', '5'); await page.click('[data-act="rir"][data-v="0"]'); await act('logset'); await act('restskip');   // série ratée : l'objectif suivant ne monte plus
+  why = await page.textContent('.why'); assert(why.includes('Même série la dernière fois : 30 kg × 7.') && why.includes('en dessous de ta dernière séance'), why);
+  assert(+(await page.inputValue('#in-r')) <= 7, 'objectif revu');
+  await shot('10b-objectif-revu', false);
   guard = 0;
   while (await page.$('.exname') && guard++ < 80) {
     if (await page.$('[data-act="restskip"]')) { await act('restskip'); continue; }
@@ -98,6 +108,8 @@ const assert = require('assert');
   }
   await page.waitForSelector('.tiles');
   console.log('rapport 2 :', await page.textContent('.title'), '|', (await page.textContent('.tiles')).replace(/\s+/g, ' '));
+  const rtxt = await page.textContent('#app');
+  assert(rtxt.includes('Série par série, face à la dernière séance') && rtxt.includes('Face à la dernière séance, série par série'), 'comparaison série par série dans le rapport');
   await page.waitForTimeout(300); await shot('11-rapport-2', true);
   st = await state(); assert.strictEqual(st.sessions.length, 2);
 

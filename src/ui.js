@@ -15,6 +15,10 @@ function fmtRest(sec){ var m=Math.floor(sec/60), s=sec%60; return (m?m+' min':''
 function parseNum(v){ var x=parseFloat(String(v).replace(',','.')); return isNaN(x)?null:x; }
 function unitOf(ex){ return ex.bw ? 'lest ajouté, en kg' : ex.per ? (ex.eq==='dumbbell'?'par haltère':'par côté') : ''; }
 function loadTxt(ex, w){ return ex.bw ? (w>0 ? 'PC + '+fmtKg(w)+' kg' : 'Poids du corps') : fmtKg(w)+' kg'; }
+function planTxt(ex, rec){
+  var a=rec.w, b=rec.w; rec.sets.forEach(function(p){ a=Math.min(a,p.w); b=Math.max(b,p.w); });
+  return a===b ? loadTxt(ex,a) : (ex.bw ? 'PC + '+fmtKg(a)+' à '+fmtKg(b)+' kg' : fmtKg(a)+' à '+fmtKg(b)+' kg');
+}
 function fmtSets(x){ return fmtKg(Math.round(x*2)/2); }
 var ZONE_ART={ep:'l’épaule', co:'le coude', po:'le poignet', nu:'la nuque', do:'le bas du dos', ha:'la hanche', ge:'le genou', ch:'la cheville et le pied'};
 function zonesTxt(a){ return a.map(function(z){return ZONE_ART[z];}).join(', '); }
@@ -98,16 +102,18 @@ var Sync={col:null, ready:false, timer:null, busy:{}, dirty:{},
 };
 
 /* ---------- Voix du coach : phrases enregistrées, superposées à la musique ---------- */
-var CACHE='coach-v2';
+var CACHE='coach-v3', VOX='snd/v3/';   // un nouveau dossier par version de la voix : l'ancienne copie gardée sur le téléphone n'est jamais servie à sa place
 /* « ambient » : le son de la page se superpose à celui des autres applications au lieu de le couper.
    À régler avant de créer le contexte audio. Sur iPhone, ce mode suit le bouton silencieux. */
 function applyAudio(){ try{ if(navigator.audioSession && navigator.audioSession.type!=='ambient') navigator.audioSession.type='ambient'; }catch(e){} }
 function isIOS(){ try{ return /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform==='MacIntel' && navigator.maxTouchPoints>1); }catch(e){ return false; } }
 function isInstalled(){ try{ return !!(navigator.standalone || (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches)); }catch(e){ return false; } }
+var VOXES=[['f','Féminine'],['m','Masculine']];
+function voxOf(){ var v=S.settings.vox; return VOXES.some(function(x){ return x[0]===v; }) ? v : 'f'; }
 function voiceOn(){ return !!S.settings.voice && (!!S.settings.force || !(isIOS() && !isInstalled())); }
 var Snd={ctx:null, out:null, index:null, indexDir:null, indexP:null, packs:{}, bufs:{}, queue:[], src:null, gen:0, tail:null, log:[],
   supported:function(){ return !!(window.AudioContext || window.webkitAudioContext); },
-  dir:function(){ return 'snd/'+(S.settings.vox==='m'?'m':'f')+'/'; },
+  dir:function(){ return VOX+voxOf()+'/'; },
   /* À appeler pendant un geste de l'utilisateur : le téléphone n'autorise le son qu'à ce moment-là. */
   unlock:function(){
     if(!voiceOn() || !this.supported()) return;
@@ -201,12 +207,12 @@ function ctxOf(){
   var k=it.key+'#'+it.exId+'#'+it.sets.length+'#'+(it.light?1:0);
   if(!cur.input || cur.input.key!==k) cur.input={key:k, w:adv.w, r:adv.r, rir:null};
   ui.stepW=incOf(S, ex);
-  var n=it.sets.length, goal=(rec.per[n] && adv.w===rec.w) ? rec.per[n] : null;
-  return {cur:cur, it:it, ex:ex, rec:rec, adv:adv, goal:goal};
+  return {cur:cur, it:it, ex:ex, rec:rec, adv:adv, goal:adv.goal};
 }
 /* ---------- Coach : quoi dire et quand ----------
-   Normalement : signal de reprise, un conseil sur l'exercice aux deux premières séries, un encouragement par série.
-   Peu : signal de reprise, un conseil par exercice, un encouragement sur la dernière série. Jamais de chiffres : ils sont à l'écran. */
+   Normalement : signal de reprise, un conseil sur l'exercice à chaque série, un encouragement par série, un mot sur l'objectif.
+   Peu : signal de reprise, un conseil par exercice, un encouragement sur la dernière série. Jamais de chiffres : ils sont à l'écran.
+   Chaque exercice a quatre conseils (t1 à t4). Ils tournent d'une série à l'autre et d'une séance à l'autre. */
 function pickLine(key){
   var n=COACH[key].length, i;
   if(n<2) return key+'0';
@@ -218,10 +224,10 @@ var Coach={
   quiet:function(){ return S.settings.talk==='peu'; },
   clear:function(){ var c=S.cur; if(c){ c.tipAt=null; c.encAt=null; c.tip=null; } },
   tipFor:function(c, n){
-    if(c.it.light) return n===0 ? ['coach','light0'] : null;
-    if(n===0) return [c.ex.id, (this.quiet() && exHistory(S,c.ex.id).length%2) ? 't2' : 't1'];
-    if(n===1 && !this.quiet()) return [c.ex.id,'t2'];
-    return null;
+    var k=exHistory(S,c.ex.id).length;
+    if(c.it.light && n===0) return ['coach','light0'];
+    if(this.quiet()) return n===0 ? [c.ex.id, 't'+(k%4+1)] : null;
+    return [c.ex.id, 't'+((k+n)%4+1)];
   },
   /* Nom de l'exercice, suivi du conseil si la série peut commencer tout de suite */
   intro:function(lead, withTip){
@@ -238,17 +244,17 @@ var Coach={
     if(!S.cur) return;
     var c=ctxOf(), cur=c.cur, n=c.it.sets.length, t=now(), last=(c.it.tg.sets>1 && n===c.it.tg.sets-1);
     this.clear();
-    if(!manual) Snd.say([['coach', pickLine(last?'last':'go')]]);
+    if(!manual) Snd.say([['coach', pickLine((last && !c.it.light) ? 'last' : 'go')]]);
     var key=c.it.key+'#'+c.ex.id+'#'+n, tip=(cur.tipKey===key) ? null : this.tipFor(c,n);
     if(tip){ cur.tipKey=key; cur.tip=tip; cur.tipAt=t+(manual?1200:3800); }
     var reps=c.goal || Math.round((c.rec.lo+c.rec.hi)/2);
-    if(!this.quiet() || last) cur.encAt=t+1000*Math.max(12, Math.min(30, reps*1.8))+(tip?2500:0);
+    if(!c.it.light && (!this.quiet() || last)) cur.encAt=t+1000*Math.max(12, Math.min(30, reps*1.8))+(tip?2500:0);   // version douce (douleur) : pas de « serre les dents »
   },
-  /* Série validée : un mot si l'objectif est atteint, et le nom de l'exercice suivant */
-  setDone:function(reached, nextEx, back){
+  /* Série validée : un mot sur l'objectif (dépassé, atteint, manqué), et le nom de l'exercice suivant */
+  setDone:function(res, nextEx, back){
     var a=[];
     this.clear();
-    if(!this.quiet() && reached) a.push(['coach', pickLine('ok')]);
+    if(!this.quiet() && res && COACH[res]) a.push(['coach', pickLine(res)]);
     if(nextEx){ Snd.preload([nextEx.id]); if(!this.quiet()){ a.push(['coach', back?'back0':'next0']); a.push([nextEx.id,'n']); } }
     if(a.length) Snd.say(a); else Snd.stop();
   },
@@ -301,7 +307,7 @@ function vHome(){
       var ex=EXI[it.exId];
       if(it.state==='skip'){ html+='<li class="off"><span class="n">'+h(ex.n)+'</span><span class="d">'+(it.swap==='painskip'?'écarté : douleur':'indisponible')+'</span></li>'; return; }
       var rec=recommend(S, ex, it.tg, it.light, t);
-      html+='<li><span class="n">'+h(ex.n)+(it.light?' <span class="pill warn">doux</span>':'')+'</span><span class="d">'+it.tg.sets+' × '+rec.lo+'–'+rec.hi+' · '+(rec.kind==='first' ? 'à régler' : loadTxt(ex,rec.w))+'</span></li>';
+      html+='<li><span class="n">'+h(ex.n)+(it.light?' <span class="pill warn">doux</span>':'')+'</span><span class="d">'+it.tg.sets+' × '+rec.lo+'–'+rec.hi+' · '+(rec.kind==='first' ? 'à régler' : planTxt(ex,rec))+'</span></li>';
     });
     html+='</ul><div class="row wrap"><button class="link grow" data-act="pick">Faire une autre séance</button><button class="link" data-act="pain">Douleur ou gêne ?</button></div></section>';
   }
@@ -332,11 +338,9 @@ function vWorkout(){
   html+='<section class="plate"><div class="eyebrow">'+(isFirst?'Charge de départ':'Charge conseillée')+' · série '+(n+1)+' sur '+it.tg.sets+'</div>';
   if(ex.bw && !(c.adv.w>0)) html+='<div class="load txt">Poids du corps</div>';
   else html+='<div class="load num">'+(ex.bw?'+ ':'')+fmtKg(c.adv.w)+'<small>kg</small></div>';
-  html+='<div class="unit">'+h(unitOf(ex))+'</div><div class="side"><b>'+goal+'</b><span>répétitions'+(c.goal?' visées':'')+'</span><span>'+(it.light?'sans forcer':'1–2 en réserve')+'</span></div></section>';
-  var why=c.adv.note || rec.msg;
-  if(n && !c.adv.note) why=(c.goal && rec.last && rec.last.R[n]!=null) ? 'Même charge. Sur cette série la dernière fois : '+rec.last.R[n]+' répétitions. Vise '+c.goal+'.'
-                                  : 'Même charge. Reste entre '+rec.lo+' et '+rec.hi+' répétitions, avec 1 ou 2 en réserve.';
-  html+='<p class="why">'+h(why)+'</p>';
+  html+='<div class="unit">'+h(unitOf(ex))+'</div><div class="side"><b>'+goal+'</b><span>répétitions'+(c.goal?' visées':'')+'</span><span>'+(c.adv.p!=null ? 'chance '+pct(c.adv.p)+' %' : it.light?'sans forcer':'1–2 en réserve')+'</span></div></section>';
+  html+='<p class="why">'+h(c.adv.msg)+'</p>';
+  if(c.adv.ref && !n && rec.last && rec.last.sets.length>1) html+='<p class="small muted">Dernière séance, série par série : '+rec.last.sets.map(function(x){ return h(loadTxt(ex,x.w))+' × '+x.r; }).join(' · ')+'.</p>';
   if(rec.plateau && !n) html+='<p class="note">Pas de progrès sur cet exercice depuis 3 séances. Termine chaque série à 1 ou 2 répétitions de l’échec et ajoute une série aujourd’hui.</p>';
   if(!n){ var wu=warmups(S, ex, c.adv.w); if(wu.length && !isFirst) html+='<p class="small muted">Montée en charge avant la première série : '+wu.map(function(x){ return fmtKg(x.w)+' kg × '+x.r; }).join(', puis ')+'.</p>'; }
   if(n) html+='<div class="chips">'+it.sets.map(function(s,i){ return '<button class="setchip" data-act="editset" data-i="'+i+'">S'+(i+1)+' · '+(ex.bw?(s.w>0?'+'+fmtKg(s.w)+' kg':'PC'):fmtKg(s.w)+' kg')+' × '+s.r+(s.rir!=null?' · R'+(s.rir>=3?'3+':s.rir):'')+'</button>'; }).join('')+'</div>';
@@ -354,7 +358,8 @@ function vWorkout(){
       +'<button class="btn primary block" data-act="logset">Série terminée</button>'
       +'<button class="link small" data-act="stepsize">Pas de charge : '+fmtKg(ui.stepW)+' kg. Changer</button>';
   }
-  html+='<section class="card"><div class="eyebrow">Comment faire</div><ol class="cues">'+ex.cues.map(function(x){ return '<li>'+h(x)+'</li>'; }).join('')+'</ol></section>';
+  html+='<section class="card"><div class="eyebrow">Comment faire</div><ol class="cues">'+ex.cues.map(function(x){ return '<li>'+h(x)+'</li>'; }).join('')+'</ol>'
+    +(ex.tips.length ? '<ul class="cues tips">'+ex.tips.map(function(x){ return '<li>'+h(x)+'</li>'; }).join('')+'</ul>' : '')+'</section>';
   html+='<div class="acts">'
     +(n ? '' : '<button class="btn" data-act="busy">Machine occupée</button><button class="btn" data-act="absent">Pas dans ma salle</button>')
     +'<button class="btn" data-act="pain">J’ai mal</button><button class="btn" data-act="alt">Autre exercice</button>'
@@ -382,6 +387,7 @@ function vReport(){
     var p=r.status==='up'?'<span class="pill good">▲ '+(r.delta>=0?'+':'')+fmtKg(Math.round(r.delta*10)/10)+' %</span>':r.status==='down'?'<span class="pill bad">▼ '+fmtKg(Math.round(r.delta*10)/10)+' %</span>':r.status==='same'?'<span class="pill">= stable</span>':'<span class="pill">référence</span>';
     html+='<div class="rrow"><div class="hd"><b>'+h(r.name)+(r.light?' <span class="pill warn">doux</span>':'')+'</b><span class="row">'+(r.pr?'<span class="pill solid">Record</span>':'')+p+'</span></div>'
       +'<div class="sets">'+r.sets.map(function(s){ return h(setLabel(r,s)); }).join(' · ')+'</div>'
+      +(r.vs?'<div class="sets">Face à la dernière séance, série par série : '+r.vs.map(function(v){ return '<b class="'+((v==='up'||v>0)?'up':(v==='down'||v<0)?'dn':'')+'">'+vsLabel(v)+'</b>'; }).join(' ')+'</div>':'')
       +(r.prev?'<div class="sets">Fois précédente, meilleure série : '+h(setLabel(r,r.prev))+'</div>':'')+'</div>';
   });
   html+='</div>'+(rep.skipped.length?'<p class="small muted">Non faits : '+h(rep.skipped.join(', '))+'.</p>':'')+'</section>';
@@ -472,12 +478,12 @@ function vSettings(){
     +(Snd.supported()?'':'<p class="note alert">Ce navigateur ne peut pas lire la voix du coach. Les consignes restent affichées à l’écran.</p>')
     +((isIOS() && !isInstalled())?'<p class="note alert">Tu n’es pas dans l’application installée. Ici, l’iPhone coupe la musique des autres applications dès qu’une page produit du son. Le coach reste donc muet. Pour l’entendre par-dessus ta musique, ouvre l’application depuis son icône sur l’écran d’accueil.</p><div class="field"><span>Ici, le coach</span>'+segHtml('setforce', st.force?1:0, [[0,'Reste muet'],[1,'Parle quand même']])+'</div>':'')
     +'<div class="field"><span>Voix</span>'+segHtml('setvoice', st.voice?1:0, [[1,'Activée'],[0,'Coupée']])+'</div>'
-    +'<div class="field"><span>Timbre</span>'+segHtml('setvox', st.vox==='m'?'m':'f', [['f','Voix féminine'],['m','Voix masculine']])+'</div>'
+    +'<div class="field"><span>Timbre</span>'+segHtml('setvox', voxOf(), VOXES)+'</div>'
     +'<div class="field"><span>Le coach parle</span>'+segHtml('settalk', st.talk==='peu'?'peu':'normal', [['normal','Normalement'],['peu','Peu']])+'</div>'
     +'<div class="field"><span>Volume de la voix</span>'+segHtml('setvol', st.vol||1, [[0.6,'Doux'],[1,'Normal'],[1.5,'Fort']])+'</div>'
     +'<button class="btn" data-act="testvoice">Tester la voix</button>'
-    +'<p class="small muted">Normalement : signal de reprise, un conseil sur l’exercice aux deux premières séries, un encouragement à chaque série. Peu : signal de reprise, un conseil par exercice, un encouragement sur la dernière série. Le coach ne lit plus les charges : elles sont à l’écran.</p>'
-    +'<p class="small muted">La voix est enregistrée et se superpose à ta musique. Lance d’abord ta musique, puis ouvre l’application depuis son icône. Le mode silencieux de l’iPhone coupe la voix du coach : désactive-le.</p></section>';
+    +'<p class="small muted">Normalement : signal de reprise, un conseil sur l’exercice à chaque série, un encouragement pendant la série, un mot sur l’objectif. Peu : signal de reprise, un conseil par exercice, un encouragement sur la dernière série. Le coach ne lit pas les charges : elles sont à l’écran.</p>'
+    +'<p class="small muted">La voix est une voix de synthèse, enregistrée à l’avance. Elle se superpose à ta musique. Lance d’abord ta musique, puis ouvre l’application depuis son icône. Le mode silencieux de l’iPhone coupe la voix du coach : désactive-le.</p></section>';
   var un=Object.keys(S.unavail).filter(function(k){ return S.unavail[k]; });
   html+='<section class="card"><div class="eyebrow">Absent de ma salle</div>';
   if(!un.length) html+='<p class="small muted">Rien pour l’instant. Pendant une séance, touche « Pas dans ma salle » : l’exercice ne sera plus proposé.</p>';
@@ -497,7 +503,7 @@ function vSettings(){
                     : 'Sauvegarde impossible sur cet appareil : les données seront perdues à la fermeture. Copie-les ci-dessous.'))+'</p>'
     +'<button class="btn" data-act="export">Copier mes données</button><button class="btn" data-act="importopen">Importer des données</button><button class="btn danger" data-act="resetask">Tout effacer</button></section>';
   if(canInstall()) html+='<section class="card"><div class="eyebrow">Sur l’écran d’accueil</div><p class="small">Sur iPhone, ouvre cette page dans Safari, touche le bouton Partager, puis « Sur l’écran d’accueil ». L’application s’ouvre alors en plein écran et fonctionne sans réseau.</p></section>';
-  return html+'<p class="small muted">Photos d’exercices : Free Exercise DB, domaine public.</p>';
+  return html+'<p class="small muted">Photos d’exercices : Free Exercise DB, domaine public. Voix du coach : voix de synthèse (Supertonic 3).</p><p class="small muted">Version du 27 novembre 2026.</p>';
 }
 
 /* ---------- Feuilles (dialogues) ---------- */
@@ -658,11 +664,12 @@ var ACT={
   logset:function(){
     var c=ctxOf(), cur=c.cur, inp=cur.input;
     if(!(inp.r>0)){ toast('Indique le nombre de répétitions faites.'); return; }
-    var reached=c.goal ? inp.r>=c.goal : inp.r>=c.rec.hi;
+    var res0=c.goal ? (inp.r>c.goal ? 'top' : inp.r>=c.goal ? 'ok' : 'miss') : (inp.r>=c.rec.hi ? 'ok' : null);
+    if(c.it.light && res0==='miss') res0=null;
     var res=logSet(S, {w:inp.w, r:inp.r, rir:inp.rir}, now()), sec=c.it.light ? Math.min(90, restFor(S,c.ex)) : restFor(S,c.ex);
     if(res.finished && !advance(cur)){ doFinish(); return; }
     cur.input=null; startRest(sec);
-    Coach.setDone(reached, res.finished ? EXI[curItem(cur).exId] : null, res.finished && curItem(cur).deferred===1);
+    Coach.setDone(res0, res.finished ? EXI[curItem(cur).exId] : null, res.finished && curItem(cur).deferred===1);
     save(); render();
     if(res.finished) window.scrollTo(0,0);
   },
@@ -724,7 +731,7 @@ var ACT={
   setvoice:function(d){ S.settings.voice=(+d.v===1); if(S.settings.voice) Snd.unlock(); else Snd.stop(); save(); render(); },
   setforce:function(d){ S.settings.force=(+d.v===1); if(!voiceOn()) Snd.stop(); save(); render(); },
   settalk:function(d){ S.settings.talk=(d.v==='peu')?'peu':'normal'; save(); render(); },
-  setvox:function(d){ Snd.reset(); S.settings.vox=(d.v==='m')?'m':'f'; save(); render(); ACT.testvoice(); warmCache(); },
+  setvox:function(d){ Snd.reset(); S.settings.vox=d.v; S.settings.vox=voxOf(); save(); render(); ACT.testvoice(); warmCache(); },
   setvol:function(d){ S.settings.vol=+d.v; save(); render(); ACT.testvoice(); },
   testvoice:function(){
     if(!Snd.supported()){ toast('Ce navigateur ne peut pas lire la voix du coach.'); return; }
@@ -782,11 +789,11 @@ function canInstall(){
 function warmCache(){
   try{
     if(!window.caches || framed() || inClaude()) return;
-    var vox=(S.settings.vox==='m')?'m':'f', k='coach-cache', v=CACHE+':'+vox+':'+EX.length;
+    var vox=voxOf(), k='coach-cache', v=CACHE+':'+vox+':'+EX.length;
     try{ if(localStorage.getItem(k)===v) return; }catch(e){}
     window.caches.open(CACHE).then(function(c){
       var urls=EX.map(function(e){ return 'img/'+e.id+'.jpg'; })
-        .concat(['snd/'+vox+'/index.json', 'snd/'+vox+'/coach.mp3'], EX.map(function(e){ return 'snd/'+vox+'/'+e.id+'.mp3'; })), i=0;
+        .concat([VOX+vox+'/index.json', VOX+vox+'/coach.mp3'], EX.map(function(e){ return VOX+vox+'/'+e.id+'.mp3'; })), i=0;
       (function next(){
         if(i>=urls.length){ try{ localStorage.setItem(k,v); }catch(e){} return; }
         var u=urls[i++];

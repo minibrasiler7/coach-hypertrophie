@@ -98,7 +98,7 @@ const KEY = 'coach-hypertrophie-v1';
   // Changer de timbre : la voix masculine se charge et se décode
   await page.click('[data-act="tab"][data-v="settings"]');
   await page.click('[data-act="setvox"][data-v="m"]'); await page.waitForTimeout(1200);
-  const vm = await page.evaluate(() => [S.settings.vox, Snd.log[Snd.log.length - 1], Object.keys(Snd.bufs).filter(k => k.startsWith('snd/m/')).length]);
+  const vm = await page.evaluate(() => [S.settings.vox, Snd.log[Snd.log.length - 1], Object.keys(Snd.bufs).filter(k => k.startsWith('snd/v3/m/')).length]);
   assert.deepStrictEqual(vm, ['m', 'coach:test0', 1]);
   await browser.close();
   if (errors.length) { console.log('ERREURS\n' + errors.join('\n')); process.exit(1); }
