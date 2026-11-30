@@ -100,6 +100,11 @@ const KEY = 'coach-hypertrophie-v1';
   await page.click('[data-act="setvox"][data-v="m"]'); await page.waitForTimeout(1200);
   const vm = await page.evaluate(() => [S.settings.vox, Snd.log[Snd.log.length - 1], Object.keys(Snd.bufs).filter(k => k.startsWith('snd/v3/m/')).length]);
   assert.deepStrictEqual(vm, ['m', 'coach:test0', 1]);
+  assert((await page.textContent('#app')).includes('Le coach vise une répétition de plus seulement si la chance estimée atteint 50 %'));   // réglage de progression
+  await page.click('[data-act="setaim"][data-v="prudent"]'); await page.waitForTimeout(150);
+  assert.strictEqual(await page.evaluate(() => S.settings.aim), 'prudent'); assert((await page.textContent('#app')).includes('atteint 60 %'));
+  assert.strictEqual(await page.evaluate(() => JSON.parse(localStorage.getItem('coach-hypertrophie-v1')).settings.aim), 'prudent');
+  await page.click('[data-act="setaim"][data-v="normal"]'); await page.waitForTimeout(150);
   await page.click('[data-act="setvox"][data-v="g"]'); await page.waitForTimeout(1200);                       // troisième timbre
   const vg = await page.evaluate(() => [S.settings.vox, Object.keys(Snd.bufs).filter(k => k.startsWith('snd/v3/g/')).length]);
   assert.deepStrictEqual(vg, ['g', 1]);

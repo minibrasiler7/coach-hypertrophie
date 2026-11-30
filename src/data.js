@@ -427,7 +427,7 @@ const SCIENCE = [
    src:[['Plotkin et al., 2022, PeerJ','https://peerj.com/articles/14142']]},
   {t:'Objectif', k:'Une répétition de plus que la dernière fois',
    d:'À charge égale, le nombre de répétitions possibles varie d\'une séance à l\'autre. Au développé couché, chez 24 pratiquants entraînés testés deux fois à une semaine d\'écart, l\'erreur de mesure était de 0,7 à 1,1 répétition. En moyenne, on sous-estime aussi sa réserve de 0,95 répétition.',
-   app:'Chaque série est comparée à la même série de la dernière séance. Le coach vise une répétition de plus et affiche la chance estimée d\'y arriver. Elle dépend de ta réserve déclarée, de ta tendance récente et de tes séries du jour. C\'est une estimation, pas une mesure.',
+   app:'Chaque série est comparée à la même série de la dernière séance. Le coach vise une répétition de plus seulement si la chance estimée atteint ton seuil (50 % par défaut, réglable). Sinon, tu confirmes d\'abord le même nombre. La chance dépend de ta réserve déclarée, de ta tendance récente et de tes séries du jour. Elle est recalée sur tes résultats réels. C\'est une estimation, pas une mesure.',
    src:[['Mitter et al., 2022, PLoS ONE','https://pmc.ncbi.nlm.nih.gov/articles/PMC9070879'],
         ['Halperin et al., 2022, Sports Medicine','https://pubmed.ncbi.nlm.nih.gov/34542869/']]},
   {t:'Charge', k:'De 5 à 30 répétitions, le muscle grossit autant',

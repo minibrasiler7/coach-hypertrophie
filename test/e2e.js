@@ -95,8 +95,8 @@ const assert = require('assert');
   assert((await page.textContent('#app')).includes('Dernière séance, série par série : 30 kg × 9 · 30 kg × 8 · 30 kg × 7'));
   await page.waitForTimeout(300); await shot('10-seance-2', false);
   await act('logset'); await act('restskip');                     // 2e série : comparée à la 2e série de la dernière séance
-  why = await page.textContent('.why'); assert(why.includes('Même série la dernière fois : 30 kg × 8. Vise 9, une de plus.'), why);
-  assert.strictEqual(await page.inputValue('#in-r'), '9');
+  why = await page.textContent('.why'); assert(/Même série la dernière fois : 30 kg × 8\. Une de plus aujourd'hui : \d+ % de chances\. Confirme d'abord 8\./.test(why), why);   // réserve non notée : on confirme avant de viser plus
+  assert.strictEqual(await page.inputValue('#in-r'), '8');
   await page.fill('#in-r', '5'); await page.click('[data-act="rir"][data-v="0"]'); await act('logset'); await act('restskip');   // série ratée : l'objectif suivant ne monte plus
   why = await page.textContent('.why'); assert(why.includes('Même série la dernière fois : 30 kg × 7.') && why.includes('en dessous de ta dernière séance'), why);
   assert(+(await page.inputValue('#in-r')) <= 7, 'objectif revu');

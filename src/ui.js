@@ -471,6 +471,12 @@ function vSettings(){
     +'<div class="field"><span>Durée d’une séance</span>'+segHtml('setdur', S.profile.dur, [[45,'45 min'],[60,'60 min'],[75,'75 min']])+'</div>'
     +'<div class="field"><span>Poids du corps, en kg (facultatif)</span><input class="inp" id="bw" data-bind="bw" inputmode="decimal" autocomplete="off" placeholder="par exemple 78" value="'+(S.profile.bw?fmtKg(S.profile.bw):'')+'"></div>'
     +'<p class="small muted">Sert aux exercices au poids du corps et à la cible de protéines.</p></section>';
+  var cal=calibOf(S), aim=AIMS[st.aim] ? st.aim : 'normal', A=AIMS[aim];
+  html+='<section class="card"><div class="eyebrow">Objectif de répétitions</div>'
+    +'<div class="field"><span>Progression</span>'+segHtml('setaim', aim, [['prudent','Prudente'],['normal','Normale'],['ambitieux','Ambitieuse']])+'</div>'
+    +'<p class="small muted">Le coach vise une répétition de plus seulement si la chance estimée atteint '+Math.round(A.p1*100)+' %. Sinon, tu confirmes d’abord le même nombre. Chaque confirmation baisse ce seuil de 10 points. Après '+A.wait+' confirmation'+(A.wait>1?'s':'')+', il te fait tenter une de plus.</p>'
+    +'<p class="small muted">'+(cal.n>=6 ? 'Sur tes '+cal.n+' dernières séries comparables, tu as gagné une répétition '+cal.hits+' fois ('+Math.round(100*cal.hits/cal.n)+' %). Les chances affichées s’alignent sur ce chiffre.'
+                                          : 'Les chances affichées s’aligneront sur tes résultats après quelques séances.')+' Note ta réserve après chaque série : le calcul est plus juste.</p></section>';
   html+='<section class="card"><div class="eyebrow">Repos entre les séries</div>'
     +'<div class="set-row"><span>Exercices polyarticulaires</span><span class="row"><button class="btn sm" data-act="setrest" data-k="restC" data-d="-15">−</button><b class="num sw" style="text-align:center">'+fmtRest(st.restC)+'</b><button class="btn sm" data-act="setrest" data-k="restC" data-d="15">+</button></span></div>'
     +'<div class="set-row"><span>Exercices d’isolation</span><span class="row"><button class="btn sm" data-act="setrest" data-k="restI" data-d="-15">−</button><b class="num sw" style="text-align:center">'+fmtRest(st.restI)+'</b><button class="btn sm" data-act="setrest" data-k="restI" data-d="15">+</button></span></div></section>';
@@ -503,7 +509,7 @@ function vSettings(){
                     : 'Sauvegarde impossible sur cet appareil : les données seront perdues à la fermeture. Copie-les ci-dessous.'))+'</p>'
     +'<button class="btn" data-act="export">Copier mes données</button><button class="btn" data-act="importopen">Importer des données</button><button class="btn danger" data-act="resetask">Tout effacer</button></section>';
   if(canInstall()) html+='<section class="card"><div class="eyebrow">Sur l’écran d’accueil</div><p class="small">Sur iPhone, ouvre cette page dans Safari, touche le bouton Partager, puis « Sur l’écran d’accueil ». L’application s’ouvre alors en plein écran et fonctionne sans réseau.</p></section>';
-  return html+'<p class="small muted">Photos d’exercices : Free Exercise DB, domaine public. Voix du coach : voix de synthèse (Supertonic 3).</p><p class="small muted">Version du 27 novembre 2026.</p>';
+  return html+'<p class="small muted">Photos d’exercices : Free Exercise DB, domaine public. Voix du coach : voix de synthèse (Supertonic 3).</p><p class="small muted">Version du 30 novembre 2026.</p>';
 }
 
 /* ---------- Feuilles (dialogues) ---------- */
@@ -665,8 +671,8 @@ var ACT={
     var c=ctxOf(), cur=c.cur, inp=cur.input;
     if(!(inp.r>0)){ toast('Indique le nombre de répétitions faites.'); return; }
     var res0=c.goal ? (inp.r>c.goal ? 'top' : inp.r>=c.goal ? 'ok' : 'miss') : (inp.r>=c.rec.hi ? 'ok' : null);
-    if(c.it.light && res0==='miss') res0=null;
-    var res=logSet(S, {w:inp.w, r:inp.r, rir:inp.rir}, now()), sec=c.it.light ? Math.min(90, restFor(S,c.ex)) : restFor(S,c.ex);
+    if(res0==='miss' && (c.it.light || (c.adv.p!=null && c.adv.p<0.4))) res0=null;      // tentative à faible chance : pas de reproche si elle rate
+    var res=logSet(S, {w:inp.w, r:inp.r, rir:inp.rir, g:c.goal}, now()), sec=c.it.light ? Math.min(90, restFor(S,c.ex)) : restFor(S,c.ex);
     if(res.finished && !advance(cur)){ doFinish(); return; }
     cur.input=null; startRest(sec);
     Coach.setDone(res0, res.finished ? EXI[curItem(cur).exId] : null, res.finished && curItem(cur).deferred===1);
@@ -731,6 +737,7 @@ var ACT={
   setvoice:function(d){ S.settings.voice=(+d.v===1); if(S.settings.voice) Snd.unlock(); else Snd.stop(); save(); render(); },
   setforce:function(d){ S.settings.force=(+d.v===1); if(!voiceOn()) Snd.stop(); save(); render(); },
   settalk:function(d){ S.settings.talk=(d.v==='peu')?'peu':'normal'; save(); render(); },
+  setaim:function(d){ S.settings.aim=AIMS[d.v] ? d.v : 'normal'; save(); render(); },
   setvox:function(d){ Snd.reset(); S.settings.vox=d.v; S.settings.vox=voxOf(); save(); render(); ACT.testvoice(); warmCache(); },
   setvol:function(d){ S.settings.vol=+d.v; save(); render(); ACT.testvoice(); },
   testvoice:function(){

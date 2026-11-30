@@ -19,8 +19,10 @@ Le mode silencieux de l'iPhone coupe la voix du coach.
 
 - **Séance du jour.** Rotation de séances selon le nombre d'entraînements par semaine (2 à 6).
 - **Charge conseillée, série par série.** Chaque série est comparée à la même série de la dernière séance.
-  L'objectif est une répétition de plus, avec la chance estimée d'y arriver. En haut de la fourchette, la charge de
-  cette série monte d'un cran et les répétitions repartent plus bas.
+  Le coach vise une répétition de plus seulement si la chance estimée atteint un seuil (prudent 60 %, normal 50 %,
+  ambitieux 30 %). Sinon, on confirme d'abord le même nombre. La chance vient des 4 dernières séances, de la réserve
+  notée et des séries du jour. Elle se recale sur les résultats réels. En haut de la fourchette, la charge de cette
+  série monte d'un cran et les répétitions repartent plus bas.
 - **Machine absente.** L'exercice est remplacé et n'est plus proposé.
 - **Machine occupée.** L'exercice suivant passe devant, puis l'application revient sur le premier.
 - **Douleur.** Les exercices qui chargent l'articulation sont remplacés, allégés ou écartés.
