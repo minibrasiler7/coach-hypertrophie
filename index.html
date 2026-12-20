@@ -704,7 +704,17 @@ function defaultState(){
 }
 function r2(x){ return Math.round(x*100)/100; }
 function floorTo(x, inc){ return r2(Math.floor(x/inc + 1e-9)*inc); }
-function incOf(S, ex){ return (S.incs && S.incs[ex.id]) || ex.inc; }
+/* Haltères : pas de 2,5 kg, le plus lourd de la salle réglable (37,5 kg par défaut). */
+var DB_STEP=2.5, DB_MAX=37.5;
+function isDb(ex){ return ex.eq==='dumbbell'; }
+function dbMax(S){ var m=S.settings && +S.settings.dbMax; return m>0 ? m : DB_MAX; }
+function incOf(S, ex){ return (S.incs && S.incs[ex.id]) || (isDb(ex) ? DB_STEP : ex.inc); }
+/* Charge qui existe vraiment : haltères arrondis au pas, jamais au-dessus du plus lourd de la salle */
+function fitW(S, ex, w){
+  if(ex.bw || !isDb(ex)) return w;
+  var inc=incOf(S,ex);
+  return Math.min(dbMax(S), Math.max(inc, r2(Math.round(w/inc + 1e-9)*inc)));
+}
 function effW(S, ex, w){ return ex.bw ? ((S.profile.bw||75) + (w||0)) : (w||0); }
 function e1rm(w, r){ return w*(1 + r/30); }
 function fmtKg(w){ return String(r2(w)).replace('.', ','); }
@@ -771,7 +781,18 @@ function candList(S, p){
   if(saved && !(EXI[saved] && (EXI[saved].slot===p.slot || (FALLBACK[p.slot]||[]).indexOf(EXI[saved].slot)>=0))) saved=null;
   var pref=saved || p.pref;
   if(pref && EXI[pref]) list=[pref].concat(list.filter(function(x){return x!==pref;}));
-  return list.map(function(id){return EXI[id];});
+  var out=list.map(function(id){return EXI[id];}), alt;
+  // Haltères au maximum de la salle (sauf choix explicite) : la version à la barre passe devant
+  if(out[0] && saved!==out[0].id && p.hi && maxedOut(S, out[0], p.hi) && (alt=barAlt(S, out[0]))){
+    out=[alt].concat(out.filter(function(e){ return e!==alt; }));
+    out.dbFrom=list[0];
+  }
+  return out;
+}
+/* Version à la barre (ou barre guidée) disponible dans le même créneau qu'un exercice aux haltères */
+function barAlt(S, ex){
+  var a=SLOTS[ex.slot].map(function(id){ return EXI[id]; }).filter(function(e){ return isAvail(S,e) && (e.eq==='barbell' || e.eq==='smith'); });
+  return a.filter(function(e){ return e.eq==='barbell'; })[0] || a[0] || null;
 }
 /* Choisit l'exercice d'un créneau.
    ctx.pain    : zones douloureuses {zone: 1 gêne | 2 douleur}
@@ -783,12 +804,12 @@ function pickExercise(S, p, ctx){
   var pain=ctx.pain||{}, used=ctx.used||{}, excl=ctx.exclude||{}, avoid=ctx.avoidSt||{};
   function ok(e){ return isAvail(S,e) && !used[e.id] && !excl[e.id]; }
   function order(a){ return a.filter(function(e){return !avoid[e.st];}).concat(a.filter(function(e){return avoid[e.st];})); }
-  var list=order(candList(S,p).filter(ok)), fb=[];
+  var cl=candList(S,p), list=order(cl.filter(ok)), fb=[];
   (FALLBACK[p.slot]||[]).forEach(function(sl){ SLOTS[sl].forEach(function(id){ var e=EXI[id]; if(ok(e)) fb.push(e); }); });
   fb=order(fb);
   var first=list[0]||null;
   if(!hasPain(pain)){
-    if(first) return {ex:first, light:false, why:null};
+    if(first) return {ex:first, light:false, why:(cl.dbFrom && first.id!==cl.dbFrom) ? 'dbmax' : null, from:cl.dbFrom||null};
     if(fb[0]) return {ex:fb[0], light:false, why:'cross'};
     return null;
   }
@@ -833,6 +854,7 @@ function buildSession(S, tplId, now){
     } else {
       setEx(it, pk.ex.id); it.light=!!pk.light;
       if(pk.why==='pain'||pk.why==='light') it.swap=pk.why;
+      if(pk.why==='dbmax'){ it.swap='dbmax'; it.from=pk.from; }
       used[pk.ex.id]=1;
     }
     items.push(it);
@@ -960,18 +982,22 @@ function finishSession(S, now){
    Modèle : la capacité du jour (répétitions possibles jusqu'à l'échec) suit une loi normale.
    - Moyenne : répétitions faites + réserve déclarée, lissées sur les 4 dernières séances à la même charge
      (poids 0,5 / 0,25 / 0,15 / 0,1), + tendance récente + forme du jour.
-     Une bonne séance isolée est en partie de la chance : on ne construit pas l'objectif dessus.
    - Écart-type : variation d'une séance à l'autre. Mitter et al. 2022 mesurent 0,7 à 1,1 répétition d'erreur
      sur un test de répétitions à l'échec refait une semaine plus tard ; entre deux séances, cela fait 1 à 1,5 répétition.
    - Réserve : comptée telle que déclarée. Non déclarée, on suppose la série presque à fond (0,3 répétition en réserve).
-   - Tendance de départ : +0,05 répétition par séance, celle d'un pratiquant expérimenté. L'historique la corrige.
    - Calibrage : les chances annoncées sont recalées sur le taux réel de « une répétition de plus » (calibOf).
-   La « chance » d'un objectif est la probabilité que la capacité du jour l'atteigne. C'est une estimation.
-   Prudence (réglage « Objectif ») : une répétition de plus n'est proposée que si la chance atteint le seuil p1.
-   Sinon on confirme le même nombre. Chaque confirmation baisse le seuil de 10 points, sans descendre sous 25 %.
-   Après « wait » confirmations, on tente quelle que soit la chance, puis une fois sur trois. */
-var RIR_K=1, RIR_NONE=0.3, P_PLUS2=0.9, P_TRY=0.25, DRIFT0=0.05, FATIGUE=0.88, W_HIST=[0.5, 0.25, 0.15, 0.1];
-var AIMS={prudent:{p1:0.6, pn:0.7, wait:3}, normal:{p1:0.5, pn:0.6, wait:2}, ambitieux:{p1:0.3, pn:0.5, wait:1}};
+   Progression lente, pour un pratiquant de plusieurs années :
+   - Au plus une répétition de plus par série et par séance.
+   - +1 seulement si la chance atteint le seuil p1. Sinon on confirme. Chaque confirmation baisse le seuil de 10 points, jusqu'à 35 %.
+     Après « wait » confirmations (4, 3 ou 2 selon le réglage), on tente une répétition de plus, puis une fois sur trois.
+   - Charge : un seul cran à la fois. Il faut avoir atteint le haut de la fourchette deux séances de suite
+     (ou le dépasser de 2, ou déclarer 2 répétitions en réserve). Le cran doit laisser au moins le bas de la fourchette.
+   - Le 1RM estimé visé ne dépasse jamais celui de la dernière séance de plus de 3 %.
+   - Première série nettement plus légère (moins de 90 % de la charge la plus lourde) : série d'approche, sans progression.
+   - Objectif jamais au-dessus du haut de la fourchette (1 de plus au plus si la charge ne peut pas monter),
+     jamais plus de 2 répétitions sous la dernière séance. Une charge qui ne laisse pas le bas de la fourchette − 2 est baissée. */
+var RIR_K=1, RIR_NONE=0.3, P_TRY=0.35, DRIFT0=0.05, FATIGUE=0.88, W_HIST=[0.5, 0.25, 0.15, 0.1], E1_MAX=1.03, FORM_MAX=2, WARM=0.9;
+var AIMS={prudent:{p1:0.7, pn:0.75, wait:4}, normal:{p1:0.6, pn:0.7, wait:3}, ambitieux:{p1:0.45, pn:0.6, wait:2}};
 function aimOf(S){ return AIMS[S.settings && S.settings.aim] || AIMS.normal; }
 function clampN(x, a, b){ return Math.max(a, Math.min(b, x)); }
 function phi(z){
@@ -984,6 +1010,12 @@ function capOf(s){ return s.r+0.5+RIR_K*rirOf(s); }
 function capSd(s){
   var k=(s.rir==null) ? 1.5 : rirOf(s), b=Math.min(2.5, 1+0.14*Math.max(0, s.r-8));      // réserve non déclarée : plus d'incertitude
   return Math.sqrt(b*b+0.2*k*k);
+}
+/* Série d'approche : la première série, nettement plus légère que la plus lourde de la séance */
+function isWarm(sets, i){
+  if(i!==0 || sets.length<2) return false;
+  var top=0; sets.forEach(function(s){ top=Math.max(top, s.w||0); });
+  return top>0 && (sets[0].w||0)<WARM*top;
 }
 /* Capacité lissée d'une série : moyenne pondérée des dernières séances de suite à la même charge. list : séances d'un exercice, de la plus ancienne à la plus récente. */
 function capSmooth(list, k, j){
@@ -1002,6 +1034,12 @@ function capAt(S, ex, cap, w1, w2){
   if(!(a>0) || !(b>0) || a===b) return cap;
   return 30*((1+cap/30)*a/b-1);
 }
+/* Plus grand nombre de répétitions à la charge w2 sans dépasser de plus de 3 % le 1RM estimé de la série de référence */
+function e1Cap(S, ex, ref, w2){
+  var a=movedW(S,ex,ref.w), b=movedW(S,ex,w2);
+  if(!(a>0) || !(b>0)) return 99;
+  return Math.floor(30*(E1_MAX*a*(1+ref.r/30)/b-1)+1e-9);
+}
 function chance(mu, sd, g){ return 1-phi((g-mu)/sd); }
 /* Plus grand objectif atteint avec une chance d'au moins p */
 function bestGoal(mu, sd, p){
@@ -1009,16 +1047,20 @@ function bestGoal(mu, sd, p){
   while(g>1 && chance(mu,sd,g)<p) g--;
   return Math.max(1, g);
 }
-/* Même charge : +1 répétition si la chance atteint le seuil thr, +2 s'il restait beaucoup de réserve, sinon on confirme le même nombre.
-   bias = calibrage personnel. Négatif, il ne pèse que sur « faire plus » : refaire le même nombre reste jugé par le modèle seul.
-   down : les séries du jour sont nettement en dessous ; alors seulement l'objectif peut passer sous la dernière séance. */
+/* Même charge : +1 répétition si la chance atteint le seuil thr et si cap le permet, sinon on confirme le même nombre.
+   bias = calibrage personnel. Négatif, il ne pèse que sur « faire plus ».
+   down : les séries du jour sont nettement en dessous ; l'objectif peut alors baisser, de 2 répétitions au plus. */
 function repGoal(r, mu, bias, sd, cap, thr, down){
-  var up=mu+bias, same=mu+Math.max(bias, 0);
-  var p1=chance(up,sd,r+1), p2=chance(up,sd,r+2), k=(p2>=P_PLUS2) ? 2 : (p1>=thr ? 1 : 0), g;
-  while(k>0 && r+k>cap) k--;
-  if(k) return {goal:r+k, p:chance(up,sd,r+k), p1:p1};
-  g=(down && chance(same,sd,r)<0.5) ? Math.min(r, bestGoal(same, sd, 0.5)) : r;
+  var up=mu+bias, same=mu+Math.max(bias, 0), p1=chance(up,sd,r+1), g;
+  if(r+1<=cap && p1>=thr) return {goal:r+1, p:p1, p1:p1};
+  g=(down && chance(same,sd,r)<0.5) ? Math.max(r-2, 1, Math.min(r, bestGoal(same, sd, 0.5))) : r;
   return {goal:g, p:chance(same,sd,g), p1:p1};
+}
+/* Plafond de répétitions selon la situation de la série. Jamais au-dessus du haut de la fourchette,
+   sauf si la charge ne peut pas monter (1 de plus) ou sans charge possible (3 de plus). */
+function capFor(kind, ex, hi){
+  if(ex.noload) return hi+3;
+  return (kind==='wait' || kind==='max') ? hi+1 : hi;
 }
 /* Tendance : variation moyenne de capacité d'une séance à l'autre, même série et même charge, sur les 4 dernières comparaisons */
 function driftOf(H){
@@ -1027,7 +1069,7 @@ function driftOf(H){
     a=H[i-1]; b=H[i];
     if((b.t-a.t)/864e5>21) continue;
     for(j=0; j<Math.min(a.sets.length, b.sets.length); j++){
-      if(a.sets[j].w!==b.sets[j].w) continue;
+      if(a.sets[j].w!==b.sets[j].w || isWarm(a.sets,j) || isWarm(b.sets,j)) continue;
       sum+=clampN(capOf(b.sets[j])-capOf(a.sets[j]), -3, 3); n++;
     }
   }
@@ -1036,7 +1078,7 @@ function driftOf(H){
 /* Calibrage personnel. Pour chaque série passée ayant une référence (même exercice, même numéro de série, même charge,
    séance précédente à 21 jours au plus) : réussite = une répétition de plus que la référence, faite ou encore possible
    d'après la réserve déclarée. Même nombre sans réserve déclarée : échec si une de plus était demandée ;
-   si l'objectif était seulement de confirmer, on ne sait pas et la série n'est pas comptée.
+   si l'objectif était seulement de confirmer, on ne sait pas et la série n'est pas comptée. Les séries d'approche ne comptent pas.
    On cherche le décalage b (en répétitions) qui amène la chance moyenne annoncée au taux de réussite réel.
    Deux groupes : référence avec réserve déclarée (d) ou non (u). Les 60 séries les plus récentes de chaque groupe comptent.
    Le décalage est atténué tant qu'il y a peu de séries : b × n / (n + 10). */
@@ -1058,7 +1100,7 @@ function calibOf(S){
       if((h[k].t-h[k-1].t)/864e5>21) continue;
       for(j=0; j<Math.min(h[k].sets.length, h[k-1].sets.length); j++){
         ref=h[k-1].sets[j]; cur=h[k].sets[j];
-        if(ref.w!==cur.w || (cur.r===ref.r && cur.rir==null && cur.g!=null && cur.g<=ref.r)) continue;
+        if(ref.w!==cur.w || isWarm(h[k-1].sets,j) || isWarm(h[k].sets,j) || (cur.r===ref.r && cur.rir==null && cur.g!=null && cur.g<=ref.r)) continue;
         obs[ref.rir==null ? 'u' : 'd'].push({mu:capSmooth(h, k-1, j).mu+DRIFT0, sd:capSd(ref), g:ref.r+1, t:h[k].t,
                                              hit:(cur.r+(cur.rir!=null ? Math.min(cur.rir,3) : 0)>=ref.r+1) ? 1 : 0});
       }
@@ -1089,32 +1131,67 @@ function heldOf(src, i, ref){
   }
   return s;
 }
+/* Haut de fourchette atteint deux séances de suite à la même charge */
+function topTwice(src, i, hi){
+  var n=src.length, a=src[n-1].sets[i], b=n>1 ? src[n-2].sets[i] : null;
+  return !!(a && b && (src[n-1].t-src[n-2].t)/864e5<=21 && b.w===a.w && b.r>=hi && a.r>=hi);
+}
 /* Plan d'une série à partir de la même série de la dernière séance.
    src : séances de l'exercice, de la plus ancienne à la plus récente. L'objectif se compare à la dernière ; la chance vient de la capacité lissée. */
 function planSet(S, ex, rec, src, i, held){
   var inc=rec.inc, lo=rec.lo, hi=rec.hi, minW=ex.bw ? 0 : inc, n=src.length, sets=src[n-1].sets;
-  if(i>=sets.length) return {i:i, kind:'extra', w:sets[sets.length-1].w, goal:null, p:null, ref:null};
+  if(i>=sets.length) return {i:i, kind:'extra', w:fitW(S,ex,sets[sets.length-1].w), goal:null, p:null, ref:null};
   var ref=sets[i], old=(n>1 && (src[n-1].t-src[n-2].t)/864e5<=21 && src[n-2].sets[i] && src[n-2].sets[i].w===ref.w) ? src[n-2].sets[i] : null;
   var sm=capSmooth(src, n-1, i), mu=sm.mu+rec.drift*(1+sm.lag), bias=rec.cal[ref.rir==null ? 'u' : 'd'].b, sd=capSd(ref), g, k, w2;
   held=held||0;
-  var thr=(held>=rec.aim.wait && (held-rec.aim.wait)%3===0) ? 0 : Math.max(P_TRY, rec.aim.p1-0.1*held);   // chaque confirmation baisse le seuil ; au bout de « wait », on tente, puis une fois sur trois
+  var thr=(held>=rec.aim.wait && (held-rec.aim.wait)%3===0) ? 0 : Math.max(P_TRY, rec.aim.p1-0.1*held);   // chaque confirmation baisse le seuil ; au bout de « wait », on tente une répétition de plus, puis une fois sur trois
   var p={i:i, kind:'rep', w:ref.w, goal:null, p:null, ref:ref, mu:mu, bias:bias, sd:sd, thr:thr, held:held};
   function goalAt(w){ return bestGoal(capAt(S,ex,mu+bias,ref.w,w), sd, rec.aim.pn); }
   function done(kind, w, goal){ p.kind=kind; p.w=w; p.goal=goal; p.p=chance(capAt(S,ex,mu+bias,ref.w,w), sd, goal); return p; }
-  if(rec.kind==='return'){ p.kind='return'; p.w=Math.max(inc, floorTo(ref.w*0.9, inc)); p.goal=clampN(ref.r, lo, hi); return p; }
+  if(rec.kind==='return'){ p.kind='return'; p.w=Math.max(inc, fitW(S,ex,floorTo(ref.w*0.9, inc))); p.goal=clampN(ref.r, lo, hi); return p; }
+  if(isWarm(sets, i)){                                                // série d'approche : même charge, pas de progression
+    p.kind='warm'; p.w=fitW(S,ex,ref.w); p.goal=Math.min(ref.r, hi); return p;
+  }
+  w2=fitW(S,ex,ref.w);
+  if(w2!==ref.w){                                                     // charge qui n'existe pas dans la salle : la plus proche
+    g=Math.min(goalAt(w2), e1Cap(S,ex,ref,w2));
+    return done('snap', w2, clampN(g, Math.max(1, lo-2), hi));
+  }
   if(ref.r>=hi && !ex.noload){
-    k=(ref.rir!=null && ref.rir>=3) ? 2 : 1; g=goalAt(r2(ref.w+k*inc));
-    if(k===1 && g>=hi){ k=2; g=goalAt(r2(ref.w+2*inc)); }            // encore en haut de fourchette après un cran : deux crans
-    if(k===2 && g<lo){ k=1; g=goalAt(r2(ref.w+inc)); }
-    if(g>=lo || ref.r>=hi+4) return done('up', r2(ref.w+k*inc), clampN(g, 1, hi));
-    p.kind='wait';                                                     // cran suivant trop haut : on reste et on ajoute des répétitions
+    w2=fitW(S,ex,r2(ref.w+inc));
+    if(w2<=ref.w) p.kind='max';                                       // déjà l'haltère le plus lourd
+    else if(topTwice(src,i,hi) || ref.r>=hi+2 || (ref.rir!=null && ref.rir>=2)){
+      g=Math.min(goalAt(w2), e1Cap(S,ex,ref,w2));
+      if(g>=lo || (ref.r>=hi+2 && g>=lo-2)) return done('up', w2, clampN(g, lo-2, hi));   // bien au-dessus de la fourchette : on accepte de repartir un peu en dessous
+      p.kind='wait';                                                   // cran suivant trop haut : on reste et on ajoute des répétitions
+    } else p.kind='hold';                                              // haut de fourchette atteint une fois : on le confirme
   } else if(ref.r<lo-1 && ref.w>minW && !(old && old.r>=lo-1)){          // une seule mauvaise séance ne fait pas baisser la charge
-    for(k=1; k<=4; k++){ w2=Math.max(minW, r2(ref.w-k*inc)); g=goalAt(w2); if(g>=lo || w2<=minW) break; }
+    for(k=1; k<=4; k++){ w2=Math.max(minW, fitW(S,ex,r2(ref.w-k*inc))); g=goalAt(w2); if(g>=lo || w2<=minW) break; }
     return done('down', w2, clampN(g, 1, hi));
   }
-  g=repGoal(ref.r, mu, bias, sd, (p.kind==='rep' && !ex.noload && ref.r<hi) ? hi : ref.r+2, thr);
+  k=capFor(p.kind, ex, hi);
+  g=repGoal(Math.min(ref.r, k), mu, bias, sd, k, thr);
   p.goal=g.goal; p.p=g.p; p.p1=g.p1;
   return p;
+}
+/* Haltères au plus lourd de la salle, haut de fourchette atteint : la version à la barre prend le relais */
+function maxedOut(S, ex, hi){
+  if(!isDb(ex)) return false;
+  var H=exHistory(S, ex.id).filter(function(e){ return !e.light; });
+  if(!H.length) return false;
+  return H[H.length-1].sets.some(function(s){ return s.w>=dbMax(S) && s.r>=hi; });
+}
+/* Charge de départ à la barre, estimée d'après les haltères du même créneau. Prudent : barre = 2 × un haltère, 3 répétitions en réserve. */
+function barStart(S, ex, hi){
+  if(ex.eq!=='barbell' && ex.eq!=='smith') return null;
+  var best=0;
+  SLOTS[ex.slot].forEach(function(id){
+    var d=EXI[id]; if(!isDb(d)) return;
+    var H=exHistory(S, id).filter(function(e){ return !e.light; }); if(!H.length) return;
+    H[H.length-1].sets.forEach(function(s){ if(s.r<=15) best=Math.max(best, e1rm(s.w, s.r)); });
+  });
+  if(!best) return null;
+  return Math.max(ex.inc, floorTo(2*best/(1+(hi+3)/30), incOf(S,ex)));
 }
 function recommend(S, ex, tg, light, now){
   var inc=incOf(S,ex), H=exHistory(S,ex.id);
@@ -1124,13 +1201,17 @@ function recommend(S, ex, tg, light, now){
   var out={w:null, lo:lo, hi:hi, sets:[], kind:'first', msg:'', last:null, plateau:false, inc:inc, drift:DRIFT0, days:null, aim:aimOf(S), cal:calibOf(S)};
   var src=light ? Hl : Hn;
   if(!src.length){
+    var bs=(!light && !Hn.length) ? barStart(S, ex, hi) : null;
     if(light && Hn.length){
       var b=bestSet(S,ex,Hn[Hn.length-1].sets);
-      out.w=ex.bw ? 0 : Math.max(inc, floorTo(b.set.w*0.7, inc)); out.kind='light';
+      out.w=ex.bw ? 0 : Math.max(inc, fitW(S,ex,floorTo(b.set.w*0.7, inc))); out.kind='light';
       out.msg='Version douce : charge réduite de 30 %, '+lo+' à '+hi+' répétitions, descente en 3 secondes.';
+    } else if(bs){
+      out.w=bs;
+      out.msg='Première fois sur cet exercice. Charge estimée d\'après tes haltères. Vise '+hi+' répétitions en gardant 2 à 3 en réserve. Je m\'en sers pour la suite.';
     } else {
-      out.w=ex.bw ? 0 : (ex.start||20);
-      if(light && !ex.bw) out.w=Math.max(inc, floorTo(out.w*0.7, inc));
+      out.w=ex.bw ? 0 : fitW(S,ex,ex.start||20);
+      if(light && !ex.bw) out.w=Math.max(inc, fitW(S,ex,floorTo(out.w*0.7, inc)));
       out.msg=ex.bw ? 'Première fois sur cet exercice. Arrête-toi 2 répétitions avant l\'échec. Je m\'en sers pour la suite.'
                     : 'Première fois sur cet exercice. Règle la charge pour faire '+hi+' répétitions en gardant 2 en réserve. Je m\'en sers pour la suite.';
     }
@@ -1152,20 +1233,24 @@ function recommend(S, ex, tg, light, now){
 function warmups(S, ex, w){
   if(ex.t!=='c' || ex.bw || !w) return [];
   var inc=incOf(S,ex);
-  return [{w:Math.max(inc,floorTo(w*0.5,inc)), r:8},{w:Math.max(inc,floorTo(w*0.75,inc)), r:4}].filter(function(x){return x.w<w;});
+  return [{w:Math.max(inc,fitW(S,ex,floorTo(w*0.5,inc))), r:8},{w:Math.max(inc,fitW(S,ex,floorTo(w*0.75,inc))), r:4}].filter(function(x){return x.w<w;});
 }
-/* Forme du jour : écart entre les séries déjà faites aujourd'hui et ce que le modèle attendait */
+/* Forme du jour : écart entre les séries déjà faites aujourd'hui et ce que le modèle attendait.
+   Les séries d'approche ne comptent pas. Une série en dessous sans réserve déclarée compte à moitié :
+   tu t'es peut-être arrêté avant l'échec. L'effet est borné à 2 répétitions. */
 function formOf(S, ex, rec, done){
   var sum=0, k=0, dr=0, dev;
   if(rec.kind!=='plan') return {v:0, dr:0};
   done.forEach(function(d, j){
-    var p=rec.sets[j]; if(!p || !p.ref) return;
-    sum+=(j+1)*(capOf(d)-capAt(S,ex,p.mu,p.ref.w,d.w)); k+=j+1;      // la série la plus récente pèse le plus
+    var p=rec.sets[j]; if(!p || !p.ref || p.kind==='warm') return;
+    dev=capOf(d)-capAt(S,ex,p.mu,p.ref.w,d.w);
+    if(dev<0 && d.rir==null) dev*=0.5;
+    sum+=(j+1)*dev; k+=j+1;                                            // la série la plus récente pèse le plus
     if(d.w===p.ref.w) dr+=d.r-p.ref.r;
   });
   if(!k) return {v:0, dr:0};
-  dev=sum/k;                                           // un gros écart pèse plus : il dit plus que la dernière séance
-  return {v:clampN(dev*clampN(0.5+0.1*Math.abs(dev), 0.5, 0.9), -6, 6), dr:dr};
+  dev=sum/k;
+  return {v:clampN(dev*clampN(0.5+0.1*Math.abs(dev), 0.5, 0.9), -FORM_MAX, FORM_MAX), dr:dr};
 }
 function wTxt(ex, w){ return ex.bw ? (w>0 ? 'poids du corps + '+fmtKg(w)+' kg' : 'poids du corps') : fmtKg(w)+' kg'; }
 function pct(p){ return clampN(Math.round(p*20)*5, 5, 95); }
@@ -1174,7 +1259,7 @@ function setAdvice(S, ex, rec, done){
   var n=done.length, inc=rec.inc, lo=rec.lo, hi=rec.hi, minW=ex.bw ? 0 : inc;
   var prev=n ? done[n-1] : null, plan=rec.sets[n]||null, pprev=n ? (rec.sets[n-1]||null) : null;
   var out={w:rec.w, r:null, goal:null, p:null, p1:null, kind:rec.kind, note:'', msg:rec.msg, ref:(plan && plan.ref)||null, form:0, dr:0};
-  var w, mu, sd, g, k;
+  var w, mu, sd, g, k, w2;
   if(!prev){
     if(!plan){ out.r=(rec.kind==='first') ? hi : Math.round((lo+hi)/2); return out; }
     w=plan.w;
@@ -1182,56 +1267,87 @@ function setAdvice(S, ex, rec, done){
     if(!plan || plan.kind==='extra' || !pprev) w=prev.w;
     else if(prev.w!==pprev.w) w=(plan.w===pprev.w) ? prev.w : (plan.w>pprev.w ? Math.max(plan.w, prev.w) : Math.min(plan.w, prev.w));
     else w=plan.w;
-    if(prev.r<lo-1 && prev.w<=w && w>minW){
-      k=(lo-prev.r>=4) ? 2 : 1; w=Math.max(minW, r2(prev.w-k*inc));
+    w=fitW(S,ex,w);
+    var warmPrev=pprev && pprev.kind==='warm';
+    if(prev.r<lo-1 && prev.w<=w && w>minW && !warmPrev){
+      k=(lo-prev.r>=4) ? 2 : 1; w=Math.max(minW, fitW(S,ex,r2(prev.w-k*inc)));
       out.note='Sous la fourchette sur la série précédente : baisse à '+wTxt(ex,w)+'.';
-    } else if(prev.r>hi && (prev.rir==null || prev.rir>=2) && !ex.noload && w<=prev.w && !(pprev && pprev.kind==='wait')){
-      w=r2(prev.w+inc); out.note='Trop facile sur la série précédente : monte à '+wTxt(ex,w)+'.';
+    } else if(prev.r>hi && ((prev.rir!=null && prev.rir>=2) || prev.r>=hi+3) && !ex.noload && w<=prev.w && !warmPrev
+              && !(pprev && (pprev.kind==='wait' || pprev.kind==='max')) && fitW(S,ex,r2(prev.w+inc))>prev.w){
+      w=fitW(S,ex,r2(prev.w+inc)); out.note='Trop facile sur la série précédente : monte à '+wTxt(ex,w)+'.';
     }
   }
   out.w=w;
   if(plan && plan.ref && rec.kind==='plan'){
     g=formOf(S, ex, rec, done); out.form=g.v; out.dr=g.dr; mu=plan.mu+out.form; sd=plan.sd; k=plan.kind;
-    if(!out.note && w!==plan.ref.w && bestGoal(capAt(S,ex,mu+plan.bias,plan.ref.w,w), sd, rec.aim.pn)<lo){
-      if(w>plan.w){ out.back=w; w=plan.w; }                         // charge choisie plus lourde que prévu, trop pour cette série : retour au plan
-      if(k==='up' && w===plan.w && out.form<0){ w=plan.ref.w; k='rep'; }  // jour sans : la hausse de charge attendra
-      out.w=w;
-    }
-    if(w===plan.ref.w && k!=='up' && k!=='down'){
-      g=repGoal(plan.ref.r, mu, plan.bias, sd, (k==='rep' && !ex.noload && plan.ref.r<hi) ? hi : plan.ref.r+2, plan.thr, out.form<=-0.6 && out.dr<0);
-      out.goal=g.goal; out.p=g.p; out.p1=g.p1; out.kind=k; out.held=plan.held;
+    if(k==='warm' && w===plan.w){
+      out.goal=plan.goal; out.kind='warm';
     } else {
-      mu=capAt(S, ex, mu+plan.bias, plan.ref.w, w);
-      out.goal=clampN(bestGoal(mu, sd, rec.aim.pn), 1, hi); out.p=chance(mu, sd, out.goal);
-      out.kind=(w===plan.w) ? k : 'custom';
+      if(!out.note && w!==plan.ref.w && bestGoal(capAt(S,ex,mu+plan.bias,plan.ref.w,w), sd, rec.aim.pn)<lo){
+        if(w>plan.w){ out.back=w; w=plan.w; }                         // charge choisie plus lourde que prévu, trop pour cette série : retour au plan
+        if(k==='up' && w===plan.w && out.form<0){ w=plan.ref.w; k='hold'; }  // jour sans : la hausse de charge attendra
+        out.w=w;
+      }
+      if(w===plan.ref.w && k!=='up' && k!=='down' && k!=='warm'){
+        var c0=capFor(k, ex, hi);
+        g=repGoal(Math.min(plan.ref.r, c0), mu, plan.bias, sd, c0, plan.thr, out.form<=-0.6 && out.dr<0);
+        out.goal=g.goal; out.p=g.p; out.p1=g.p1; out.kind=(k==='snap') ? 'rep' : k; out.held=plan.held;
+      } else {
+        mu=capAt(S, ex, mu+plan.bias, plan.ref.w, w);
+        g=bestGoal(mu, sd, rec.aim.pn);
+        if(w>plan.ref.w) g=Math.min(g, e1Cap(S,ex,plan.ref,w));
+        out.goal=clampN(g, 1, hi); out.p=chance(mu, sd, out.goal);
+        out.kind=(w===plan.w) ? k : 'custom';
+      }
     }
   } else if(plan && plan.ref && w===plan.w){
-    out.goal=plan.goal; out.kind='return';
+    out.goal=plan.goal; out.kind=plan.kind==='warm' ? 'warm' : 'return';
   } else {
     mu=capAt(S, ex, capOf(prev)*FATIGUE, prev.w, w); sd=capSd(prev);
     out.goal=clampN(bestGoal(mu, sd, rec.aim.pn), 1, hi); out.p=chance(mu, sd, out.goal);
     out.kind=(plan && plan.kind==='extra') ? 'extra' : 'follow';
   }
+  // Charge trop lourde pour la fourchette : on baisse plutôt que de viser 1 ou 2 répétitions
+  if(out.goal!=null && out.goal<lo-2 && out.w>minW && out.kind!=='rep' && out.kind!=='hold' && out.kind!=='wait' && out.kind!=='max' && out.kind!=='warm'){
+    var r0=(prev && prev.r>0) ? prev : (plan && plan.ref) || null;
+    if(r0){
+      var m0=(prev && prev.r>0) ? capOf(prev)*FATIGUE : (plan.mu+plan.bias), s0=capSd(r0);
+      for(k=1; k<=8; k++){
+        w2=Math.max(minW, fitW(S,ex,r2(out.w-k*inc)));
+        g=bestGoal(capAt(S,ex,m0,r0.w,w2), s0, rec.aim.pn);
+        if(g>=lo-1 || w2<=minW) break;
+      }
+      if(w2<out.w){
+        out.note='À '+wTxt(ex,out.w)+', tu ne ferais que '+out.goal+' répétition'+(out.goal>1?'s':'')+' : trop lourd. Baisse à '+wTxt(ex,w2)+'.';
+        out.w=w2; out.goal=clampN(g, 1, hi); out.p=chance(capAt(S,ex,m0,r0.w,w2), s0, out.goal); out.kind='custom';
+      }
+    }
+  }
   out.r=out.goal;
-  out.msg=adviceMsg(ex, rec, out);
+  out.msg=adviceMsg(S, ex, rec, out);
   return out;
 }
-function adviceMsg(ex, rec, a){
+function adviceMsg(S0, ex, rec, a){
   var ref=a.ref, g=a.goal, ch=(a.p!=null) ? ' Chance estimée : '+pct(a.p)+' %.' : '', t;
   var was=ref ? 'Même série la dernière fois : '+wTxt(ex,ref.w)+' × '+ref.r : '';
   if(a.note) t=a.note+' Vise '+g+'.'+ch;
   else if(a.back) t='À '+wTxt(ex,a.back)+', cette série passerait sous la fourchette. Reviens à '+wTxt(ex,a.w)+' et vise '+g+'.'+ch;
+  else if(a.kind==='warm') t='Série d\'approche, plus légère : '+wTxt(ex,a.w)+' × '+g+', sans aller à l\'échec. Garde 2 répétitions en réserve.';
   else if(a.kind==='rep'){
-    if(g>ref.r+1) t=was+', avec de la réserve. Vise '+g+'.'+ch;
-    else if(g===ref.r+1 && a.held && a.p<0.4) t=was+', confirmé '+a.held+' fois. Tente '+g+'.'+ch;
-    else if(g===ref.r+1) t=was+(a.held ? ', déjà confirmé' : '')+'. Vise '+g+', une de plus.'+ch;
-    else if(g===ref.r) t=was+'. Une de plus aujourd\'hui : '+clampN(Math.floor(a.p1*20)*5, 5, 95)+' % de chances. Confirme d\'abord '+g+'.';   // arrondi vers le bas : jamais « 50 % » sous un seuil de 50 %
+    if(g===ref.r+1 && a.held && a.p<0.4) t=was+', confirmé '+a.held+' fois. Tente '+g+'.'+ch;
+    else if(g===ref.r+1 && a.held) t=was+', confirmé '+a.held+' fois. Vise '+g+', une de plus.'+ch;
+    else if(g===ref.r+1) t=was+'. Vise '+g+', une de plus.'+ch;
+    else if(g===ref.r && ref.r>=rec.hi && !ex.noload) t=was+'. Haut de la fourchette : confirme '+g+'.';
+    else if(g===ref.r) t=was+'. Une de plus aujourd\'hui : '+clampN(Math.floor(a.p1*20)*5, 5, 95)+' % de chances. Confirme d\'abord '+g+'.';   // arrondi vers le bas : jamais « 60 % » sous un seuil de 60 %
     else t=was+'. Aujourd\'hui, vise '+g+'.'+ch;
     if(ex.noload && ref.r>=rec.hi) t+=' Tu peux aussi ralentir la descente à 3 secondes.';
   }
+  else if(a.kind==='hold') t=was+', haut de la fourchette. Confirme '+g+' à cette charge avant de monter.'+ch;
   else if(a.kind==='wait') t=was+'. Le cran de charge suivant est trop haut pour l\'instant : reste à '+wTxt(ex,a.w)+' et vise '+g+'.'+ch;
-  else if(a.kind==='up') t=was+', haut de la fourchette. On monte à '+wTxt(ex,a.w)+' et on repart à '+g+'.'+ch;
+  else if(a.kind==='max') t=was+'. '+fmtKg(a.w)+' kg est l\'haltère le plus lourd de ta salle. Vise '+g+', descente en 3 secondes. '+(barAlt(S0, ex) ? 'À la prochaine séance, on passe à « '+barAlt(S0, ex).n+' ».' : 'Garde la charge et ralentis la descente.')+ch;
+  else if(a.kind==='up') t=was+', haut de la fourchette deux fois. On monte d\'un cran : '+wTxt(ex,a.w)+', vise '+g+'.'+ch;
   else if(a.kind==='down') t=was+', sous la fourchette. On baisse à '+wTxt(ex,a.w)+'. Vise '+g+'.'+ch;
+  else if(a.kind==='snap') t=was+'. Haltères disponibles par '+fmtKg(rec.inc)+' kg : prends '+wTxt(ex,a.w)+' et vise '+g+'.'+ch;
   else if(a.kind==='return') t='Reprise après '+Math.round(rec.days)+' jours sans cet exercice : charge réduite de 10 %. Vise '+g+'.';
   else if(a.kind==='extra') t='Série en plus par rapport à la dernière séance. Vise '+g+'.'+ch;
   else if(a.kind==='custom') t=(ref ? was+'. ' : '')+'À '+wTxt(ex,a.w)+', vise '+g+'.'+ch;
@@ -1627,6 +1743,7 @@ function itemNotes(cur, it){
   var plan=(it.planId && it.planId!==it.exId) ? EXI[it.planId] : null, a=[];
   if(it.swap==='pain' && plan) a.push('Remplace « '+plan.n+' » : plus doux pour '+(zonesTxt(painZonesFor(plan,cur.pain))||'la zone sensible')+'.');
   if(it.swap==='busy' && plan) a.push('Remplace « '+plan.n+' » pour aujourd’hui : machine occupée.');
+  if(it.swap==='dbmax' && it.from && EXI[it.from]) a.push('Remplace « '+EXI[it.from].n+' » : '+fmtKg(dbMax(S))+' kg est l’haltère le plus lourd de ta salle et tu dépasses le haut de la fourchette. On passe à la barre.');
   if(it.swap==='absent') a.push('Remplace un exercice absent de ta salle. Choix retenu pour les prochaines séances.');
   if(it.light) a.push('Version douce : charge réduite, 15 à 20 répétitions, descente en 3 secondes. Arrête si la douleur dépasse 5 sur 10.');
   return a;
@@ -1833,9 +1950,13 @@ function vSettings(){
   var cal=calibOf(S), aim=AIMS[st.aim] ? st.aim : 'normal', A=AIMS[aim];
   html+='<section class="card"><div class="eyebrow">Objectif de répétitions</div>'
     +'<div class="field"><span>Progression</span>'+segHtml('setaim', aim, [['prudent','Prudente'],['normal','Normale'],['ambitieux','Ambitieuse']])+'</div>'
-    +'<p class="small muted">Le coach vise une répétition de plus seulement si la chance estimée atteint '+Math.round(A.p1*100)+' %. Sinon, tu confirmes d’abord le même nombre. Chaque confirmation baisse ce seuil de 10 points. Après '+A.wait+' confirmation'+(A.wait>1?'s':'')+', il te fait tenter une de plus.</p>'
+    +'<p class="small muted">Au plus une répétition de plus par série et par séance. Le coach la propose seulement si la chance estimée atteint '+Math.round(A.p1*100)+' %. Sinon, tu confirmes d’abord le même nombre. Chaque confirmation baisse ce seuil de 10 points, jusqu’à 35 %. Après '+A.wait+' confirmations, il te fait tenter une de plus.</p>'
+    +'<p class="small muted">La charge monte d’un seul cran, après le haut de la fourchette atteint deux séances de suite. Le 1RM estimé visé ne dépasse jamais la dernière séance de plus de 3 %. La première série, plus légère, sert d’approche : pas de progression sur elle.</p>'
     +'<p class="small muted">'+(cal.n>=6 ? 'Sur tes '+cal.n+' dernières séries comparables, tu as gagné une répétition '+cal.hits+' fois ('+Math.round(100*cal.hits/cal.n)+' %). Les chances affichées s’alignent sur ce chiffre.'
                                           : 'Les chances affichées s’aligneront sur tes résultats après quelques séances.')+' Note ta réserve après chaque série : le calcul est plus juste.</p></section>';
+  html+='<section class="card"><div class="eyebrow">Haltères de ta salle</div>'
+    +'<div class="field"><span>Le plus lourd</span>'+segHtml('setdbmax', dbMax(S), [[30,'30'],[32.5,'32,5'],[35,'35'],[37.5,'37,5'],[40,'40'],[45,'45'],[50,'50']])+'</div>'
+    +'<p class="small muted">Charges proposées par pas de 2,5 kg, jamais au-dessus. Quand tu dépasses le haut de la fourchette avec le plus lourd, le coach passe à la version à la barre.</p></section>';
   html+='<section class="card"><div class="eyebrow">Repos entre les séries</div>'
     +'<div class="set-row"><span>Exercices polyarticulaires</span><span class="row"><button class="btn sm" data-act="setrest" data-k="restC" data-d="-15">−</button><b class="num sw" style="text-align:center">'+fmtRest(st.restC)+'</b><button class="btn sm" data-act="setrest" data-k="restC" data-d="15">+</button></span></div>'
     +'<div class="set-row"><span>Exercices d’isolation</span><span class="row"><button class="btn sm" data-act="setrest" data-k="restI" data-d="-15">−</button><b class="num sw" style="text-align:center">'+fmtRest(st.restI)+'</b><button class="btn sm" data-act="setrest" data-k="restI" data-d="15">+</button></span></div></section>';
@@ -1868,7 +1989,7 @@ function vSettings(){
                     : 'Sauvegarde impossible sur cet appareil : les données seront perdues à la fermeture. Copie-les ci-dessous.'))+'</p>'
     +'<button class="btn" data-act="export">Copier mes données</button><button class="btn" data-act="importopen">Importer des données</button><button class="btn danger" data-act="resetask">Tout effacer</button></section>';
   if(canInstall()) html+='<section class="card"><div class="eyebrow">Sur l’écran d’accueil</div><p class="small">Sur iPhone, ouvre cette page dans Safari, touche le bouton Partager, puis « Sur l’écran d’accueil ». L’application s’ouvre alors en plein écran et fonctionne sans réseau.</p></section>';
-  return html+'<p class="small muted">Photos d’exercices : Free Exercise DB, domaine public. Voix du coach : voix de synthèse (Supertonic 3).</p><p class="small muted">Version du 30 novembre 2026.</p>';
+  return html+'<p class="small muted">Photos d’exercices : Free Exercise DB, domaine public. Voix du coach : voix de synthèse (Supertonic 3).</p><p class="small muted">Version du 20 décembre 2026.</p>';
 }
 
 /* ---------- Feuilles (dialogues) ---------- */
@@ -2096,6 +2217,7 @@ var ACT={
   setvoice:function(d){ S.settings.voice=(+d.v===1); if(S.settings.voice) Snd.unlock(); else Snd.stop(); save(); render(); },
   setforce:function(d){ S.settings.force=(+d.v===1); if(!voiceOn()) Snd.stop(); save(); render(); },
   settalk:function(d){ S.settings.talk=(d.v==='peu')?'peu':'normal'; save(); render(); },
+  setdbmax:function(d){ S.settings.dbMax=+d.v||37.5; save(); render(); },
   setaim:function(d){ S.settings.aim=AIMS[d.v] ? d.v : 'normal'; save(); render(); },
   setvox:function(d){ Snd.reset(); S.settings.vox=d.v; S.settings.vox=voxOf(); save(); render(); ACT.testvoice(); warmCache(); },
   setvol:function(d){ S.settings.vol=+d.v; save(); render(); ACT.testvoice(); },

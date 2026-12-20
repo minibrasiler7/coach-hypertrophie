@@ -268,6 +268,7 @@ function itemNotes(cur, it){
   var plan=(it.planId && it.planId!==it.exId) ? EXI[it.planId] : null, a=[];
   if(it.swap==='pain' && plan) a.push('Remplace « '+plan.n+' » : plus doux pour '+(zonesTxt(painZonesFor(plan,cur.pain))||'la zone sensible')+'.');
   if(it.swap==='busy' && plan) a.push('Remplace « '+plan.n+' » pour aujourd’hui : machine occupée.');
+  if(it.swap==='dbmax' && it.from && EXI[it.from]) a.push('Remplace « '+EXI[it.from].n+' » : '+fmtKg(dbMax(S))+' kg est l’haltère le plus lourd de ta salle et tu dépasses le haut de la fourchette. On passe à la barre.');
   if(it.swap==='absent') a.push('Remplace un exercice absent de ta salle. Choix retenu pour les prochaines séances.');
   if(it.light) a.push('Version douce : charge réduite, 15 à 20 répétitions, descente en 3 secondes. Arrête si la douleur dépasse 5 sur 10.');
   return a;
@@ -474,9 +475,13 @@ function vSettings(){
   var cal=calibOf(S), aim=AIMS[st.aim] ? st.aim : 'normal', A=AIMS[aim];
   html+='<section class="card"><div class="eyebrow">Objectif de répétitions</div>'
     +'<div class="field"><span>Progression</span>'+segHtml('setaim', aim, [['prudent','Prudente'],['normal','Normale'],['ambitieux','Ambitieuse']])+'</div>'
-    +'<p class="small muted">Le coach vise une répétition de plus seulement si la chance estimée atteint '+Math.round(A.p1*100)+' %. Sinon, tu confirmes d’abord le même nombre. Chaque confirmation baisse ce seuil de 10 points. Après '+A.wait+' confirmation'+(A.wait>1?'s':'')+', il te fait tenter une de plus.</p>'
+    +'<p class="small muted">Au plus une répétition de plus par série et par séance. Le coach la propose seulement si la chance estimée atteint '+Math.round(A.p1*100)+' %. Sinon, tu confirmes d’abord le même nombre. Chaque confirmation baisse ce seuil de 10 points, jusqu’à 35 %. Après '+A.wait+' confirmations, il te fait tenter une de plus.</p>'
+    +'<p class="small muted">La charge monte d’un seul cran, après le haut de la fourchette atteint deux séances de suite. Le 1RM estimé visé ne dépasse jamais la dernière séance de plus de 3 %. La première série, plus légère, sert d’approche : pas de progression sur elle.</p>'
     +'<p class="small muted">'+(cal.n>=6 ? 'Sur tes '+cal.n+' dernières séries comparables, tu as gagné une répétition '+cal.hits+' fois ('+Math.round(100*cal.hits/cal.n)+' %). Les chances affichées s’alignent sur ce chiffre.'
                                           : 'Les chances affichées s’aligneront sur tes résultats après quelques séances.')+' Note ta réserve après chaque série : le calcul est plus juste.</p></section>';
+  html+='<section class="card"><div class="eyebrow">Haltères de ta salle</div>'
+    +'<div class="field"><span>Le plus lourd</span>'+segHtml('setdbmax', dbMax(S), [[30,'30'],[32.5,'32,5'],[35,'35'],[37.5,'37,5'],[40,'40'],[45,'45'],[50,'50']])+'</div>'
+    +'<p class="small muted">Charges proposées par pas de 2,5 kg, jamais au-dessus. Quand tu dépasses le haut de la fourchette avec le plus lourd, le coach passe à la version à la barre.</p></section>';
   html+='<section class="card"><div class="eyebrow">Repos entre les séries</div>'
     +'<div class="set-row"><span>Exercices polyarticulaires</span><span class="row"><button class="btn sm" data-act="setrest" data-k="restC" data-d="-15">−</button><b class="num sw" style="text-align:center">'+fmtRest(st.restC)+'</b><button class="btn sm" data-act="setrest" data-k="restC" data-d="15">+</button></span></div>'
     +'<div class="set-row"><span>Exercices d’isolation</span><span class="row"><button class="btn sm" data-act="setrest" data-k="restI" data-d="-15">−</button><b class="num sw" style="text-align:center">'+fmtRest(st.restI)+'</b><button class="btn sm" data-act="setrest" data-k="restI" data-d="15">+</button></span></div></section>';
@@ -509,7 +514,7 @@ function vSettings(){
                     : 'Sauvegarde impossible sur cet appareil : les données seront perdues à la fermeture. Copie-les ci-dessous.'))+'</p>'
     +'<button class="btn" data-act="export">Copier mes données</button><button class="btn" data-act="importopen">Importer des données</button><button class="btn danger" data-act="resetask">Tout effacer</button></section>';
   if(canInstall()) html+='<section class="card"><div class="eyebrow">Sur l’écran d’accueil</div><p class="small">Sur iPhone, ouvre cette page dans Safari, touche le bouton Partager, puis « Sur l’écran d’accueil ». L’application s’ouvre alors en plein écran et fonctionne sans réseau.</p></section>';
-  return html+'<p class="small muted">Photos d’exercices : Free Exercise DB, domaine public. Voix du coach : voix de synthèse (Supertonic 3).</p><p class="small muted">Version du 30 novembre 2026.</p>';
+  return html+'<p class="small muted">Photos d’exercices : Free Exercise DB, domaine public. Voix du coach : voix de synthèse (Supertonic 3).</p><p class="small muted">Version du 20 décembre 2026.</p>';
 }
 
 /* ---------- Feuilles (dialogues) ---------- */
@@ -737,6 +742,7 @@ var ACT={
   setvoice:function(d){ S.settings.voice=(+d.v===1); if(S.settings.voice) Snd.unlock(); else Snd.stop(); save(); render(); },
   setforce:function(d){ S.settings.force=(+d.v===1); if(!voiceOn()) Snd.stop(); save(); render(); },
   settalk:function(d){ S.settings.talk=(d.v==='peu')?'peu':'normal'; save(); render(); },
+  setdbmax:function(d){ S.settings.dbMax=+d.v||37.5; save(); render(); },
   setaim:function(d){ S.settings.aim=AIMS[d.v] ? d.v : 'normal'; save(); render(); },
   setvox:function(d){ Snd.reset(); S.settings.vox=d.v; S.settings.vox=voxOf(); save(); render(); ACT.testvoice(); warmCache(); },
   setvol:function(d){ S.settings.vol=+d.v; save(); render(); ACT.testvoice(); },

@@ -27,7 +27,7 @@ const assert = require('assert');
   const coach = () => page.evaluate(() => ({ log: Snd.log.slice(), decoded: Object.keys(Snd.bufs).length, state: Snd.ctx && Snd.ctx.state }));
   let co = await coach();                                       // le coach annonce l'exercice et donne un conseil, avec de vrais extraits décodés
   assert.strictEqual(co.log[0], 'coach:start0 dc_halt:n dc_halt:t1'); assert(co.decoded >= 3, 'extraits décodés : ' + co.decoded); assert.strictEqual(co.state, 'running');
-  for (let i = 0; i < 8; i++) await page.click('[data-act="step"][data-k="w"][data-d="1"]');   // 14 -> 30 kg
+  for (let i = 0; i < 6; i++) await page.click('[data-act="step"][data-k="w"][data-d="1"]');   // 15 -> 30 kg, haltères par 2,5 kg
   assert.strictEqual(await page.inputValue('#in-w'), '30');
   await page.fill('#in-r', '9'); await page.click('[data-act="rir"][data-v="1"]');
   await act('logset'); await page.waitForSelector('.rest');

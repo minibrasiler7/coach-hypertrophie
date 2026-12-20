@@ -42,7 +42,7 @@ const tg = { sets: 3, lo: 6, hi: 10 };
 
 ok('charge : première fois', () => {
   const S = A.defaultState(), r = A.recommend(S, A.EXI.dc_halt, tg, false, T0);
-  assert.strictEqual(r.kind, 'first'); assert.strictEqual(r.w, 14);
+  assert.strictEqual(r.kind, 'first'); assert.strictEqual(r.w, 15);   // haltères par 2,5 kg
 });
 ok('charge : une répétition de plus seulement si la chance atteint le seuil, sinon on confirme', () => {
   const S = A.defaultState(); mk(S, T0, 'dc_halt', [{ w: 30, r: 9, rir: 1 }, { w: 30, r: 8, rir: 0 }, { w: 30, r: 7 }]);
@@ -59,14 +59,14 @@ ok('charge : une répétition de plus seulement si la chance atteint le seuil, s
 ok('charge : après confirmation le seuil baisse, puis on tente ; le réglage change le seuil', () => {
   const ex = A.EXI.dc_halt, same = [{ w: 30, r: 9, rir: 0 }, { w: 30, r: 8 }], plan = (n, aim) => { const S = A.defaultState(); if (aim) S.settings.aim = aim; for (let i = 0; i < n; i++) mk(S, T0 + i * 4 * DAY, 'dc_halt', same); return A.recommend(S, ex, tg, false, T0 + n * 4 * DAY).sets.slice(0, 2); };
   const goals = (n, aim) => Array.from(plan(n, aim), x => x.goal), thr = (n, aim) => Math.round(plan(n, aim)[0].thr * 100);
-  assert.deepStrictEqual([1, 2, 3, 4, 5, 6].map(n => thr(n)), [50, 40, 0, 25, 25, 0]);          // normal : 50 %, 40 %, tentative, puis une fois sur trois
-  assert.deepStrictEqual([1, 2, 3, 4].map(n => thr(n, 'prudent')), [60, 50, 40, 0]); assert.deepStrictEqual([1, 2].map(n => thr(n, 'ambitieux')), [30, 0]);
-  assert.deepStrictEqual(goals(1), [9, 8]);                                                       // première fois à ce niveau : on confirme
-  assert.deepStrictEqual(goals(2), [9, 9]);                                                       // réserve non déclarée, déjà confirmé une fois : une de plus
-  assert.deepStrictEqual(goals(3), [10, 9]);                                                      // à fond, confirmé deux fois : on tente
-  assert.deepStrictEqual(goals(1, 'ambitieux'), [10, 9]); assert.strictEqual(goals(3, 'prudent')[0], 9); assert.strictEqual(goals(4, 'prudent')[0], 10);
-  const S = A.defaultState(); for (let i = 0; i < 3; i++) mk(S, T0 + i * 4 * DAY, 'dc_halt', same);
-  const a = A.setAdvice(S, ex, A.recommend(S, ex, tg, false, T0 + 12 * DAY), []); assert(/confirmé 2 fois\. Tente 10/.test(a.msg), a.msg); assert(a.p < 0.4, 'chance annoncée basse : ' + a.p);
+  assert.deepStrictEqual([1, 2, 3, 4, 5, 6, 7].map(n => thr(n)), [60, 50, 40, 0, 35, 35, 0]);    // normal : 60 %, 50 %, 40 %, tentative, puis une fois sur trois
+  assert.deepStrictEqual([1, 2, 3, 4, 5].map(n => thr(n, 'prudent')), [70, 60, 50, 40, 0]); assert.deepStrictEqual([1, 2, 3].map(n => thr(n, 'ambitieux')), [45, 35, 0]);
+  assert.deepStrictEqual(goals(1), [9, 8]); assert.deepStrictEqual(goals(2), [9, 8]); assert.deepStrictEqual(goals(3), [9, 8]);   // à fond : on confirme
+  assert.deepStrictEqual(goals(4), [10, 9]);                                                      // confirmé trois fois : on tente
+  assert.deepStrictEqual(goals(1, 'ambitieux'), [9, 9]); assert.strictEqual(goals(4, 'prudent')[0], 9); assert.strictEqual(goals(5, 'prudent')[0], 10);
+  for (const n of [1, 2, 3, 4, 5, 6]) for (const x of plan(n)) assert(x.goal <= x.ref.r + 1, 'jamais plus d\'une répétition de plus');
+  const S = A.defaultState(); for (let i = 0; i < 4; i++) mk(S, T0 + i * 4 * DAY, 'dc_halt', same);
+  const a = A.setAdvice(S, ex, A.recommend(S, ex, tg, false, T0 + 16 * DAY), []); assert(/confirmé 3 fois\. Tente 10/.test(a.msg), a.msg); assert(a.p < 0.4, 'chance annoncée basse : ' + a.p);
 });
 ok('charge : les chances se recalent sur les résultats réels, sans faire baisser l\'objectif', () => {
   const ex = A.EXI.dc_halt, S = A.defaultState();
@@ -88,9 +88,9 @@ ok('charge : chaque série suit la même série de la dernière séance (premiè
   const S = A.defaultState(), ex = A.EXI.chest_press, t8 = { sets: 3, lo: 8, hi: 12 };
   mk(S, T0, 'chest_press', [{ w: 40, r: 10, rir: 2 }, { w: 45, r: 9, rir: 1 }, { w: 45, r: 8, rir: 0 }]);
   const r = A.recommend(S, ex, t8, false, T0 + 3 * DAY);
-  assert.deepStrictEqual(Array.from(r.sets, x => x.w), [40, 45, 45]); assert.deepStrictEqual(Array.from(r.sets, x => x.goal), [11, 10, 8]);
-  const p = Array.from(r.sets, x => x.p1); console.log('    chances d\'une de plus : ' + p.map(x => Math.round(x * 100) + ' %').join(', '));
-  assert(p[0] > p[1] && p[1] > p[2], 'plus de réserve = plus de chance');
+  assert.deepStrictEqual(Array.from(r.sets, x => x.w), [40, 45, 45]); assert.deepStrictEqual(Array.from(r.sets, x => x.goal), [10, 10, 8]);
+  assert.strictEqual(r.sets[0].kind, 'warm');                                                       // première série plus légère : approche, sans progression
+  const p = Array.from(r.sets.slice(1), x => x.p1); assert(p[0] > p[1], 'plus de réserve = plus de chance');
   const a1 = A.setAdvice(S, ex, r, []); assert.strictEqual(a1.w, 40);
   const a2 = A.setAdvice(S, ex, r, [{ w: 40, r: 11, rir: 1 }]); assert.strictEqual(a2.w, 45); assert.strictEqual(a2.goal, 10);
   assert(/45 kg × 9/.test(a2.msg), a2.msg);
@@ -99,19 +99,51 @@ ok('charge : chaque série suit la même série de la dernière séance (premiè
   const r2 = A.recommend(S2, ex, t8, false, T0 + 3 * DAY), b = A.setAdvice(S2, ex, r2, [{ w: 47.5, r: 10, rir: 1 }]);
   assert.strictEqual(b.w, 47.5); assert.strictEqual(b.kind, 'custom');                             // charge changée sur un plan plat : on suit
 });
-ok('charge : haut de fourchette sur une série = plus lourd et moins de répétitions, sur cette série seulement', () => {
-  const S = A.defaultState(); mk(S, T0, 'dc_halt', [{ w: 30, r: 10, rir: 1 }, { w: 30, r: 9, rir: 1 }, { w: 30, r: 8, rir: 0 }]);
-  const r = A.recommend(S, A.EXI.dc_halt, tg, false, T0 + 3 * DAY);
-  assert.deepStrictEqual(Array.from(r.sets, x => x.kind), ['up', 'rep', 'rep']); assert.deepStrictEqual(Array.from(r.sets, x => x.w), [32, 30, 30]);
-  const a = A.setAdvice(S, A.EXI.dc_halt, r, []); assert(a.goal >= 6 && a.goal < 10, 'reps ' + a.goal); assert(/On monte à 32 kg et on repart à/.test(a.msg), a.msg);
+ok('charge : haut de fourchette = un seul cran, et seulement après confirmation', () => {
+  const ex = A.EXI.dc_halt, top = [{ w: 30, r: 10, rir: 1 }, { w: 30, r: 9, rir: 1 }, { w: 30, r: 8, rir: 0 }];
+  const S = A.defaultState(); mk(S, T0, 'dc_halt', top);
+  const r = A.recommend(S, ex, tg, false, T0 + 3 * DAY);
+  assert.deepStrictEqual(Array.from(r.sets, x => x.kind), ['hold', 'rep', 'rep']); assert.strictEqual(r.sets[0].goal, 10);   // haut atteint une fois : on confirme
+  assert(/Confirme 10 à cette charge avant de monter/.test(A.setAdvice(S, ex, r, []).msg));
+  mk(S, T0 + 3 * DAY, 'dc_halt', top);
+  const r1 = A.recommend(S, ex, tg, false, T0 + 6 * DAY);
+  assert.strictEqual(r1.sets[0].kind, 'up'); assert.strictEqual(r1.sets[0].w, 32.5);                // deux fois : un cran de 2,5 kg
+  assert(r1.sets[0].goal >= 6 && r1.sets[0].goal <= 9, 'reps ' + r1.sets[0].goal);
+  assert(32.5 * (1 + r1.sets[0].goal / 30) <= 30 * (1 + 10 / 30) * 1.03 + 1e-9, '1RM visé : +3 % au plus');
   const S2 = A.defaultState(); mk(S2, T0, 'dc_halt', [{ w: 30, r: 10, rir: 3 }, { w: 30, r: 10, rir: 3 }, { w: 30, r: 10, rir: 3 }]);
-  assert.strictEqual(A.recommend(S2, A.EXI.dc_halt, tg, false, T0 + 3 * DAY).w, 34); // beaucoup de marge : deux crans
-  const S3 = A.defaultState(), t8 = { sets: 3, lo: 8, hi: 12 }; mk(S3, T0, 'lat_halt', [{ w: 8, r: 12, rir: 0 }, { w: 8, r: 11, rir: 0 }]);
-  const r3 = A.recommend(S3, A.EXI.lat_halt, t8, false, T0 + 3 * DAY);
-  assert.strictEqual(r3.sets[0].kind, 'wait'); assert.strictEqual(r3.sets[0].w, 8); assert.strictEqual(r3.sets[0].goal, 12); // cran trop haut : on reste, on confirme
-  S3.settings.aim = 'ambitieux'; assert.strictEqual(A.recommend(S3, A.EXI.lat_halt, t8, false, T0 + 3 * DAY).sets[0].goal, 13); // puis on ajoute des répétitions
+  assert.strictEqual(A.recommend(S2, ex, tg, false, T0 + 3 * DAY).w, 32.5);                         // beaucoup de marge : un cran, jamais deux
+  const S3 = A.defaultState(), t8 = { sets: 3, lo: 8, hi: 12 }; for (const t of [T0, T0 + 3 * DAY]) mk(S3, t, 'lat_halt', [{ w: 7.5, r: 12, rir: 0 }, { w: 7.5, r: 11, rir: 0 }]);
+  const r3 = A.recommend(S3, A.EXI.lat_halt, t8, false, T0 + 6 * DAY);
+  assert.strictEqual(r3.sets[0].kind, 'wait'); assert.strictEqual(r3.sets[0].w, 7.5); assert(r3.sets[0].goal <= 13, 'objectif ' + r3.sets[0].goal); // 10 kg = +33 % : trop haut, on reste
   const S4 = A.defaultState(); mk(S4, T0, 'pompes', [{ w: 0, r: 10, rir: 1 }, { w: 0, r: 8, rir: 0 }]);
   const r4 = A.recommend(S4, A.EXI.pompes, tg, false, T0 + 3 * DAY); assert.strictEqual(r4.sets[0].kind, 'rep'); assert.strictEqual(r4.sets[0].goal, 11);
+});
+ok('haltères : pas de 2,5 kg, jamais au-dessus du plus lourd ; au maximum, on passe à la barre', () => {
+  const ex = A.EXI.dc_halt, S = A.defaultState(); mk(S, T0, 'dc_halt', [{ w: 37, r: 9 }, { w: 33, r: 8 }]);
+  const r = A.recommend(S, ex, tg, false, T0 + 3 * DAY);
+  assert.deepStrictEqual(Array.from(r.sets.slice(0, 2), x => x.w), [37.5, 32.5]); assert.strictEqual(r.sets[0].kind, 'snap');
+  const top = [{ w: 30, r: 14 }, { w: 37.5, r: 12 }, { w: 37.5, r: 10 }, { w: 37.5, r: 10 }], t4 = { sets: 4, lo: 6, hi: 10 };
+  const S2 = A.defaultState(); mk(S2, T0, 'dc_halt', top); mk(S2, T0 + 3 * DAY, 'dc_halt', top);
+  const r2 = A.recommend(S2, ex, t4, false, T0 + 6 * DAY);
+  for (const x of r2.sets) assert(x.w <= 37.5 && x.w % 2.5 === 0, 'charge ' + x.w);
+  assert.deepStrictEqual(Array.from(r2.sets, x => x.kind), ['warm', 'max', 'max', 'max']);
+  for (const x of r2.sets) assert(x.goal <= 11, 'objectif ' + x.goal);
+  assert(/haltère le plus lourd de ta salle.*Développé couché barre/.test(A.setAdvice(S2, ex, r2, [top[0]]).msg));
+  const S3 = A.defaultState(); S3.settings.dbMax = 45; mk(S3, T0, 'dc_halt', top); mk(S3, T0 + 3 * DAY, 'dc_halt', top);
+  assert.strictEqual(A.recommend(S3, ex, t4, false, T0 + 6 * DAY).sets[1].w, 40);                     // salle mieux équipée : on monte
+  const cur = A.buildSession(S2, 'UA', T0 + 6 * DAY), it = cur.items.find(x => x.slot === 'press_h');
+  assert.strictEqual(it.exId, 'dc_barre'); assert.strictEqual(it.swap, 'dbmax');
+  const rb = A.recommend(S2, A.EXI.dc_barre, it.tg, false, T0 + 6 * DAY);
+  assert.strictEqual(rb.kind, 'first'); assert(rb.w >= 60 && rb.w <= 80 && rb.w % 2.5 === 0, 'charge barre ' + rb.w);
+});
+ok('objectifs jamais absurdes', () => {
+  const ex = A.EXI.dc_barre, S = A.defaultState(); mk(S, T0, 'dc_barre', [{ w: 60, r: 10 }, { w: 60, r: 9 }]);
+  const r = A.recommend(S, ex, tg, false, T0 + 3 * DAY);
+  const a = A.setAdvice(S, ex, r, [{ w: 100, r: 2 }]);                                                // série beaucoup trop lourde : on baisse au lieu de viser 1
+  assert(a.goal >= 5, 'objectif ' + a.goal); assert(a.w < 100, 'charge ' + a.w);
+  const S2 = A.defaultState(); mk(S2, T0, 'lat_halt', [{ w: 10, r: 25 }, { w: 10, r: 22 }]);
+  const r2 = A.recommend(S2, A.EXI.lat_halt, { sets: 2, lo: 12, hi: 20 }, false, T0 + 3 * DAY);
+  for (const x of r2.sets) assert(x.goal <= 20, 'objectif ' + x.goal);
 });
 ok('charge : on descend si trop lourd', () => {
   const S = A.defaultState(); mk(S, T0, 'dc_barre', [{ w: 80, r: 4 }, { w: 80, r: 3 }]);
